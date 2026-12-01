@@ -11,7 +11,6 @@
 
 - Compare predicted Sb transfer rates with measurements at matched operating points. Select a measurement protocol and quantify the uncertainty from gauge readings, temperature, flow calibration and recovered mass before using the comparison to assess the model.
 - Quantify sensitivity to uncertain inputs, especially the inlet vapor pressure and the Sb₄ collision diameter. Use the existing controlled grid and independent solver to separate parameter sensitivity from numerical error.
-- Review the cleanup branch and the proposed one-line change to the example link in `AGENTS.md`. [Proposed documentation change](docs/STAGE-31.md#proposed-agentsmd-link-update)
 
 ## Open scientific questions
 

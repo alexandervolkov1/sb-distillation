@@ -242,32 +242,32 @@
                {:feeds [10 20 30] :feed-column "setting_percent"
                 :problem-at (fn [[temp diameter setting]]
                               (grid/binary-problem grid/default-study setting temp diameter))}
-               {:feeds [100 200 300] :feed-column "feed_ml_h" :problem-at operating-problem}))]
-  (let [rows (mapv #(grid-case functions %) grid)
-        good (filter :success rows)
-        bad (remove :success rows)]
-    (println "Grid successes / failures:" (count good) (count bad))
-    (println "Failure frequencies:" (frequencies (map (juxt :stage :reason) bad)))
-    (doseq [row (take 3 bad)] (prn row))
-    (assert (empty? bad))
-    (doseq [key [:flow :hours :final-attempts :attempts :evaluations
-                 :flux-error :mass-error :p2-error :residual]]
-      (println key (extrema good key)))
-    (println "Max profile station errors (Pa):" (apply mapv max (map :profile-error good)))
-    (println "Max mole fraction station errors:" (apply mapv max (map :fraction-error good)))
-    (doseq [[diameter feed outlet flux limit-flux pressures limit-pressures] limits
-            :let [problem (problem 973.15 diameter feed outlet)
-                  result (solve problem {:residual-tol 1.0e-8
-                                         :ode-options {:abs-tol 1e-11 :rel-tol 1e-9}})]]
-      (assert (= :success (:status result)) (pr-str [diameter outlet result]))
-      (verify-solution problem result)
-      (let [prepared (prepare-trial problem)
-            samples (mapv #(sampled-pressures derivatives prepared result %) stations)]
-        (println "Limit" [diameter outlet] "relative flux errors [full ref, limit]"
-                 [(abs (- (/ (:n1 result) flux) 1.0)) (abs (- (/ (:n1 result) limit-flux) 1.0))]
-                 "pressure errors [full ref, limit]"
-                 [(profile-errors samples pressures) (profile-errors samples limit-pressures)])))
-    (convergence functions grid pressure-path)
-    (verify-cache-isolation)
-    (when (some #{"--full-grid"} options)
-      (dense-grid functions (option-value options "--dense-csv")))))
+               {:feeds [100 200 300] :feed-column "feed_ml_h" :problem-at operating-problem}))
+      rows (mapv #(grid-case functions %) grid)
+      good (filter :success rows)
+      bad (remove :success rows)]
+  (println "Grid successes / failures:" (count good) (count bad))
+  (println "Failure frequencies:" (frequencies (map (juxt :stage :reason) bad)))
+  (doseq [row (take 3 bad)] (prn row))
+  (assert (empty? bad))
+  (doseq [key [:flow :hours :final-attempts :attempts :evaluations
+               :flux-error :mass-error :p2-error :residual]]
+    (println key (extrema good key)))
+  (println "Max profile station errors (Pa):" (apply mapv max (map :profile-error good)))
+  (println "Max mole fraction station errors:" (apply mapv max (map :fraction-error good)))
+  (doseq [[diameter feed outlet flux limit-flux pressures limit-pressures] limits
+          :let [problem (problem 973.15 diameter feed outlet)
+                result (solve problem {:residual-tol 1.0e-8
+                                       :ode-options {:abs-tol 1e-11 :rel-tol 1e-9}})]]
+    (assert (= :success (:status result)) (pr-str [diameter outlet result]))
+    (verify-solution problem result)
+    (let [prepared (prepare-trial problem)
+          samples (mapv #(sampled-pressures derivatives prepared result %) stations)]
+      (println "Limit" [diameter outlet] "relative flux errors [full ref, limit]"
+               [(abs (- (/ (:n1 result) flux) 1.0)) (abs (- (/ (:n1 result) limit-flux) 1.0))]
+               "pressure errors [full ref, limit]"
+               [(profile-errors samples pressures) (profile-errors samples limit-pressures)])))
+  (convergence functions grid pressure-path)
+  (verify-cache-isolation)
+  (when (some #{"--full-grid"} options)
+    (dense-grid functions (option-value options "--dense-csv"))))

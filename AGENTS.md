@@ -11,7 +11,7 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) for the model and code boundaries and [R
 ## Implementation
 
 - Compute internally in SI. Convert external quantities at the model boundary and make physical constants and model parameters explicit. Prefer small, pure functions and pass parameters explicitly.
-- Write function documentation and comments in English. Each computational docstring gives the report symbol, the physical meaning, the result units, and the argument units where needed. Follow this example from [transport.clj](src/sb_distillation/cpim/transport.clj).
+- Write function documentation and comments in English. Each computational docstring gives the report symbol, the physical meaning, the result units, and the argument units where needed. Follow this example from [transport.clj](src/sb_distillation/physics/transport.clj).
 
 ```clojure
 (defn knudsen-diffusivity

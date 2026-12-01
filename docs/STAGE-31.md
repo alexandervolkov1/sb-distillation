@@ -46,7 +46,7 @@ try {
 - Independent SciPy DOP853/Brent comparison passed 189 cases per model. The maximum relative mass-flow differences were `2.616e-5` for CPIM and `2.741e-5` for DGM. All 15,006 dense binary problems converged with admissible profiles and inlet residuals below `1e-3 Pa`. Both dense CSV files matched Stage 30 byte for byte.
 - All 378 complete solutions matched the Stage 30 EDN reference, including accepted-node profiles and solver diagnostics. All 20,008 ordered map rows matched byte for byte with one and twelve workers. This includes the 2,501 analytical calculations shared across the two pure-vapor panels.
 - Clay rendered all eight maps with fresh and cached data. The old cache key starts with `26378cd7` and the cleanup key starts with `e070f113`. Cache hits preserved the file timestamp, and the worker-count test retained the same key across worker counts. The overview, mobile pair and tooltip screenshots matched Stage 30 byte for byte.
-- No active source, test, notebook, script or cache-source list references the retired namespaces. The audit resolved 59 local links and 14 GitHub links against the checked-out Git repositories, and opened the manufacturer PDF. The remaining unresolved local link is the example in `AGENTS.md`, pending approval. `git diff --check` passed.
+- No active source, test, notebook, script or cache-source list references the retired namespaces. The audit resolved 59 local links and 14 GitHub links against the checked-out Git repositories, and opened the manufacturer PDF. `git diff --check` passed.
 
 ## Size
 
@@ -63,11 +63,11 @@ Line counts include blank lines and comments. The code counts include tracked Cl
 | Context file | Bytes before → after | Tokens before → after |
 |---|---:|---:|
 | `ARCHITECTURE.md` | 24,025 → 9,448 | 5,756 → 2,305 |
-| `ROADMAP.md` | 5,181 → 3,426 | 1,141 → 640 |
+| `ROADMAP.md` | 5,181 → 3,249 | 1,141 → 598 |
 | `README.md` | 1,803 → 1,969 | 466 → 485 |
-| `AGENTS.md` | 2,864 → 2,864 | 591 → 591 |
-| Total | 33,873 → 17,707 | 7,954 → 4,021 |
+| `AGENTS.md` | 2,864 → 2,867 | 591 → 590 |
+| Total | 33,873 → 17,533 | 7,954 → 3,978 |
 
-## Proposed AGENTS.md link update
+## AGENTS.md link update
 
-With separate approval, change the example's link target to `src/sb_distillation/physics/transport.clj`. Its label and code sample can stay as written. [Canonical implementation](../src/sb_distillation/physics/transport.clj)
+The approved link update now points the docstring example to `src/sb_distillation/physics/transport.clj`. The label and code sample remain as written. [Canonical implementation](../src/sb_distillation/physics/transport.clj)
