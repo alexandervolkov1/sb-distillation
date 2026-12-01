@@ -21,3 +21,5 @@ clojure -M:clay -r notebooks/sb_distillation/analysis.clj
 ```
 
 Clay writes `target/clay/sb_distillation.analysis.html` and caches the calculated map data in `target/distillation-maps/`. [Map verification](scripts/time-maps/README.md)
+
+Set `:workers` in the study map to configure grid concurrency. A value of `1` runs sequentially. Each solve is independent and worker count does not affect the cache key. [Stage 30 benchmark and performance report](scripts/performance/STAGE-30.md)

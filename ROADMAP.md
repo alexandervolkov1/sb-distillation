@@ -11,6 +11,7 @@
 - On the historical ideal-sink grids, DGM predicts 1.115–10.541% higher Sb₄ mass flow and 1.103–9.535% shorter distillation time than CPIM. [Historical model comparison](scripts/cpim-verification/COMPARISON.md)
 - Stage 29 calibrates the H₂ feed from RRG-12 setpoints and uses solid Sb equilibrium at 510 °C as the main outlet condition. The ideal sink remains an available boundary condition, with the original fixtures preserved. The pure Sb₄ analytical solution now accepts finite outlet pressure. [Current theory](https://github.com/alexandervolkov1/sb-distillation-theory/blob/ac0da3d43161de00beb948d6ff93ccb9b9f51a52/main.typ) · [Stage 29 study](scripts/cpim-verification/STAGE-29.md)
 - The eight updated Clay maps use the common analytical solution at 0% and binary solves at 10, 20 and 30%. Stage 29 repeats the 189-point-per-model comparison against SciPy and verifies convergence and pressure admissibility at all 15,006 binary map points. Only positive multiples of five days receive contour labels. [Notebook](notebooks/sb_distillation/analysis.clj) · [Map verification](scripts/time-maps/README.md)
+- Stage 30 reduces RK4 and local-transport allocation and adds ordered, configurable grid concurrency. It preserves the Stage 29 scalar results and control profiles. The benchmark and JFR report document the measured effects and the decision to keep complete shooting trial profiles. [Stage 30 report](scripts/performance/STAGE-30.md)
 
 ## Next steps
 
