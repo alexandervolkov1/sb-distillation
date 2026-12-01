@@ -2,11 +2,6 @@
   (:require [sb-distillation.physics.common :as physics])
   (:import [sb_distillation.physics.common LocalTransport]))
 
-(def molecular-resistance physics/molecular-resistance)
-(def prepare-coefficients physics/prepare-coefficients)
-(def inverse-continuum-resistance physics/inverse-continuum-resistance)
-(def pressure-resistance physics/pressure-resistance)
-
 (defn effective-diffusivity
   "D_eff,i - Effective species diffusivity in m^2/s,
   using Bosanquet's rule.
