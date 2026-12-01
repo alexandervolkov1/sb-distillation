@@ -4,7 +4,7 @@
 
 (def study grid/default-study)
 (def result (grid/cached-grid study "target/distillation-maps"))
-(def groups (group-by (juxt :h2-flow :model) (:rows result)))
+(def groups (group-by (juxt :setting-percent :model) (:rows result)))
 (defn degrees-and-mm [row] ((juxt :temp-c :diameter-mm) row))
 
 (assert (= 8 (count groups)))
@@ -17,19 +17,19 @@
 
 (doseq [model grid/models
         :let [name (name model)
-              archived (rest (str/split-lines (slurp (str "target/cpim-verification/" name "-dense.csv"))))]]
+              verified (rest (str/split-lines (slurp (str "target/stage29/" name "-dense.csv"))))]]
   ;; Walk the map rows grouped by model, using the same integer-index key as
-  ;; the archived study. The two scalar values should match exactly.
-  (let [current (into {} (for [feed [100 200 300]
+  ;; the independent verification study. The two scalar values should match exactly.
+  (let [current (into {} (for [feed [10 20 30]
                                {:keys [temp-c diameter-mm mass-flow seconds]} (groups [feed model])]
                            [[temp-c diameter-mm feed] [mass-flow seconds]]))]
-    (assert (= 7503 (count archived) (count current)))
-    (doseq [line archived
+    (assert (= 7503 (count verified) (count current)))
+    (doseq [line verified
             :let [[t d feed _ _ flow time] (str/split line #",")
                   key (mapv parse-double [t d feed])
                   key [(long (key 0)) (key 1) (long (key 2))]]]
       (assert (= [(parse-double flow) (parse-double time)] (current key)) (pr-str [model key])))
-    (println "Archived rows match exactly" model (count archived))))
+    (println "Verified rows match exactly" model (count verified))))
 
 (defn diameter-at [path temperature]
   (some (fn [[a b]]
@@ -69,7 +69,8 @@
                        error (abs (- coarse fine))]]
              {:feed feed :model model :temperature temp :level level
               :coarse-mm coarse :refined-mm fine :error-mm error}))]
-  (assert (= 28 (count samples)))
+  (assert (= (+ 24 (count (filter (fn [[_ points]] (seq (viz/contour-lines points [1]))) groups)))
+             (count samples)))
   (doseq [sample samples]
     (assert (<= (:error-mm sample) 0.015) (pr-str sample))
     (prn sample))

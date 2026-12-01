@@ -22,6 +22,8 @@ M1, M2 = 0.48704, 0.00201588  # kg/mol
 SIGMA1, SIGMA2 = 0.600e-9, 0.289e-9  # m
 TORR = 101325 / 760
 GAUGE = {100: 0.02010, 200: 0.03680, 300: 0.05110}
+RRG_GAUGE = {10: 0.02010, 20: 0.03680, 30: 0.05110}
+RECEIVER_TEMPERATURE = 783.15  # K
 STATIONS = np.linspace(0, LENGTH, 11)
 STANDARD = (2e-11, 2e-12, 2e-14)  # relative, absolute, and Brent flux tolerances
 TIGHT = (2e-13, 2e-14, 2e-16)
@@ -32,12 +34,17 @@ def liquid_pressure(temperature):
     return 1e5 * 10 ** (2.26041 - 4475.449 / (temperature - 152.352))
 
 
+def solid_pressure(temperature):
+    return TORR * 10 ** (10.571 - 10300 / temperature)
+
+
 @dataclass
 class Tube:
     temperature: float  # K
     diameter: float  # m
     feed: float  # ml/h at 293.15 K and 101325 Pa
-    outlet: float  # Pa, zero trap drop
+    outlet: float  # H2 partial pressure in Pa, zero trap drop
+    sb4_outlet: float = 0.0  # Sb4 partial pressure in Pa
 
     def __post_init__(self):
         t = self.temperature
@@ -63,7 +70,7 @@ class Tube:
             for mu_ratio, mass_ratio in ((self.mu1 / self.mu2, M1 / M2),
                                          (self.mu2 / self.mu1, M2 / M1))
         )
-        self.molecular_flux = self.dk1 * self.saturation / (self.rt * LENGTH)
+        self.molecular_flux = self.dk1 * (self.saturation - self.sb4_outlet) / (self.rt * LENGTH)
 
     def rhs(self, n1, continuum):
         # Integrate total pressure and Sb4 mole fraction in distance from the outlet.
@@ -99,8 +106,9 @@ class Tube:
         hydrogen_zero.direction = -1
         events = (hydrogen_zero, saturation) if stop_at_saturation else (hydrogen_zero,)
         rtol, atol, _ = accuracy
+        total_outlet = self.outlet + self.sb4_outlet
         result = solve_ivp(
-            self.rhs(n1, continuum), (0.0, LENGTH), (self.outlet, 0.0),
+            self.rhs(n1, continuum), (0.0, LENGTH), (total_outlet, self.sb4_outlet / total_outlet),
             method="DOP853", rtol=rtol, atol=(atol, atol / self.saturation),
             dense_output=True, events=events,
         )
@@ -164,7 +172,12 @@ def profile(result, z):
     return np.array([pressure * x1, pressure * (1 - x1), x1, 1 - x1]).T
 
 
-def operating_tube(temp_c, diameter_mm, feed, tube_type=Tube):
+def operating_tube(temp_c, diameter_mm, feed, tube_type=Tube, equilibrium_receiver=False):
+    if equilibrium_receiver:
+        # Feed is the RRG setpoint in percent. Flow is referred to 293.15 K and 101325 Pa.
+        flow_ml_h = 900 * 1.01 * feed / 100
+        return tube_type(temp_c + 273.15, diameter_mm * 1e-3, flow_ml_h,
+                         RRG_GAUGE[feed] * TORR, solid_pressure(RECEIVER_TEMPERATURE))
     return tube_type(temp_c + 273.15, diameter_mm * 1e-3, feed, GAUGE[feed] * TORR)
 
 
@@ -209,11 +222,12 @@ def fixture(tube_type):
     }
 
 
-def grid(tube_type):
+def grid(tube_type, equilibrium_receiver=False):
     largest = np.zeros(3)
     rows = []
-    for point in product(range(680, 721, 5), range(6, 13), GAUGE):
-        tube = operating_tube(*point, tube_type)
+    feeds = RRG_GAUGE if equilibrium_receiver else GAUGE
+    for point in product(range(680, 721, 5), range(6, 13), feeds):
+        tube = operating_tube(*point, tube_type, equilibrium_receiver)
         n1, result = tube.solve(TIGHT)
         coarse_n1, coarse_result = tube.solve(STANDARD)
         sample = profile(result, STATIONS)
@@ -221,14 +235,17 @@ def grid(tube_type):
         largest = np.maximum(largest, [
             abs(n1 - coarse_n1) / n1, *np.max(abs(sample[:, :2] - coarse_sample[:, :2]), axis=0)
         ])
-        if abs(sample[0, 0] - tube.saturation) > 1e-8 or np.any(sample[:, 1] <= 0):
+        native = profile(result, LENGTH - result.t)
+        if (abs(sample[0, 0] - tube.saturation) > 1e-8
+                or not np.allclose(sample[-1, :2], [tube.sb4_outlet, tube.outlet], atol=1e-14, rtol=0)
+                or np.any(native[:, 0] < 0) or np.any(native[:, 1] <= 0)):
             raise ValueError(f"Reference failed boundary or physical check at {point}")
         rows.append([*point, n1, sample[0, 1], M1 * tube.area * n1, sample[:, :2]])
     print("Reference refinement maxima [relative N1, p1 Pa, p2 Pa]:", largest)
     return rows
 
 
-def pressure_errors(path, tube_type):
+def pressure_errors(path, tube_type, equilibrium_receiver=False):
     """Compare Clojure nodes and common stations against dense SciPy profiles."""
     comparisons = {}
     references = {}
@@ -239,7 +256,7 @@ def pressure_errors(path, tube_type):
             key = (*point, row["variant"], row["mode"])
             tube, n1, result = references.get(point, (None, None, None))
             if tube is None:
-                tube = operating_tube(*point, tube_type)
+                tube = operating_tube(*point, tube_type, equilibrium_receiver)
                 n1, result = tube.solve(TIGHT)
                 references[point] = tube, n1, result
             trial_flux = float(row["n1"])
@@ -261,7 +278,8 @@ def pressure_errors(path, tube_type):
             errors[6] = abs(float(row["residual"]))
             nodes, stations, _, _, _ = series.setdefault(key, ([], [], tube, n1, result))
             (nodes if row["kind"] == "node" else stations).append(z)
-    print("Celsius, mm, ml/h, variant, mode: rel N1, inlet p2, node p1/p2,"
+    feed_unit = "RRG setpoint %" if equilibrium_receiver else "ml/h"
+    print(f"Celsius, mm, {feed_unit}, variant, mode: rel N1, inlet p2, node p1/p2,"
           " station p1/p2, residual, interpolation-only p1/p2 (Pa)")
     for key, errors in comparisons.items():
         nodes, stations, tube, n1, result = series[key]
@@ -283,6 +301,8 @@ def main():
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--study", type=Path)
     parser.add_argument("--pressures", type=Path)
+    parser.add_argument("--equilibrium-receiver", action="store_true",
+                        help="Use RRG percentages and the 510 °C receiver for the operating grid.")
     args = parser.parse_args()
     tube_type = Tube if args.model == "cpim" else DustyGasTube
     if args.fixture:
@@ -291,7 +311,7 @@ def main():
             + edn(fixture(tube_type)) + "\n", encoding="utf-8",
         )
     if args.study:
-        rows = grid(tube_type)
+        rows = grid(tube_type, args.equilibrium_receiver)
         limits = []
         for index, tube in enumerate(lim_tubes(tube_type)):
             n1, result = tube.solve(TIGHT)
@@ -309,7 +329,7 @@ def main():
                            profile(result, STATIONS)[:, :2], comparison_p])
         args.study.write_text(edn({"grid": rows, "limits": limits}) + "\n", encoding="utf-8")
     if args.pressures:
-        pressure_errors(args.pressures, tube_type)
+        pressure_errors(args.pressures, tube_type, args.equilibrium_receiver)
 
 
 if __name__ == "__main__":

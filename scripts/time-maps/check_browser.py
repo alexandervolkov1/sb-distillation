@@ -47,7 +47,8 @@ VERIFY_SPECS = """() => {
       levels: [...new Set(levels)].sort((a, b) => a - b),
       min: Math.min(...data.values.map(d => d.days)),
       max: Math.max(...data.values.map(d => d.days)),
-      text: spec.layer.at(-1).data.values.length,
+      labels: spec.layer.at(-1).data.values.map(row => row.label),
+      heading: card.closest('.time-map-row').querySelector('h3').textContent,
       cells: feed === 0 && data.values.map(({model, ...cell}, index) => [cell, rects[index].fill])
     };
   });
@@ -75,7 +76,7 @@ def check_page(file, output, channel):
         reports = inspection["reports"]
         assert inspection["zeroEqual"]
         assert {(r["feed"], r["model"]) for r in reports} == {
-            (feed, model) for feed in (0, 100, 200, 300) for model in ("cpim", "dgm")
+            (feed, model) for feed in (0, 10, 20, 30) for model in ("cpim", "dgm")
         }
         domain = [min(r["min"] for r in reports), max(r["max"] for r in reports)]
         for report in reports:
@@ -87,18 +88,24 @@ def check_page(file, output, channel):
             assert {"1", "2", "4", "8", "16", "32"} <= set(report["ticks"])
             expected = [v for v in [0.25, 0.5, 0.75, *range(1, int(domain[1]) + 1)]
                         if report["min"] < v < report["max"]]
-            assert report["levels"] == expected and report["text"] > 0
+            assert report["levels"] == expected and report["labels"]
+            assert all(label in {f"{level} сут" for level in expected if level >= 5 and level % 5 == 0}
+                       for label in report["labels"]), report["labels"]
+            assert report["heading"] == {
+                0: "0% — без водорода", 10: "10% — 90,9 мл/ч H₂",
+                20: "20% — 181,8 мл/ч H₂", 30: "30% — 272,7 мл/ч H₂",
+            }[report["feed"]]
         assert page.locator("pre:visible").count() == 0
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
         output.mkdir(parents=True, exist_ok=True)
         page.locator(".distillation-maps").screenshot(path=output / "maps-overview.png")
         page.screenshot(path=output / "notebook-full.png", full_page=True)
-        pair = page.locator(".time-map-row[data-feed='200']")
+        pair = page.locator(".time-map-row[data-feed='20']")
         pair.scroll_into_view_if_needed()
         target = page.evaluate("""() => {
             const {element, view} = window.mapsQA.find(({element}) => {
               const card = element.closest('.time-map');
-              return card.dataset.model === 'dgm' && card.closest('.time-map-row').dataset.feed === '200';
+              return card.dataset.model === 'dgm' && card.closest('.time-map-row').dataset.feed === '20';
             });
             const rects = view.scenegraph().root.items[0].items.find(i => i.name === 'layer_0_marks').items;
             const index = rects.findIndex(({datum}) => datum['temp-c'] === 700 && datum['diameter-mm'] === 10);
@@ -109,7 +116,7 @@ def check_page(file, output, channel):
         tooltip = page.locator("#vg-tooltip-element.visible")
         tooltip.wait_for()
         tooltip_text = tooltip.inner_text()
-        for expected in ("DGM", "200", "700", "10.0", "8.307", "60.19", "2.508"):
+        for expected in ("DGM", "Задание РРГ, %", "20", "181.8", "700", "10.0", "5.256"):
             assert expected in tooltip_text, tooltip_text
         page.screenshot(path=output / "maps-tooltip.png")
         page.set_viewport_size({"width": 390, "height": 900})

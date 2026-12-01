@@ -1,21 +1,23 @@
 # sb-distillation
 
-Численное моделирование переноса паров сурьмы в водороде на Clojure. Математическая модель описана в [отдельном проекте Typst](https://github.com/alexandervolkov1/sb-distillation-theory).
+Numerical model of antimony vapor transport through a heated vacuum distillation tube. CPIM and DGM solve the binary Sb₄–H₂ problem, and both share the exact pure Sb₄ solution. [Typst theory report](https://github.com/alexandervolkov1/sb-distillation-theory)
 
-## Структура
+The Stage 29 experiment uses RRG-12 setpoints of 0, 10, 20 and 30%, with a 510 °C receiver imposing 0.349856 Pa of Sb₄ at the outlet. At 0% the maps assume pure Sb₄. The solver also accepts a molar H₂ feed and an explicit Sb₄ outlet pressure for other studies. [Architecture](ARCHITECTURE.md) · [Stage 29 verification and comparison](scripts/cpim-verification/STAGE-29.md) · [Roadmap](ROADMAP.md)
 
-- `src/sb_distillation/reference/legacy.clj` — справочные расчёты давления насыщенного пара, проводимости, диффузии, вязкости и переноса газовой смеси. [Единицы и допущения](https://github.com/alexandervolkov1/sb-distillation/blob/4784a763ff7d0c385fdeb27f44311637af7b2950/README.md#справочные-расчёты)
-- `src/sb_distillation/reference/plot.clj` — независимые функции подготовки графиков и изолиний.
-- `notebooks/sb_distillation/analysis.clj` — вычислительный ноутбук Clay.
-- `test/sb_distillation_test.clj` — тесты справочных расчётов.
+## Project layout
 
-## Запуск
+- `src/sb_distillation/` contains the solver, physics, experiment and visualization code.
+- `src/sb_distillation/reference/` contains the historical calculations and plotting helpers. [Legacy units and assumptions](https://github.com/alexandervolkov1/sb-distillation/blob/4784a763ff7d0c385fdeb27f44311637af7b2950/README.md#справочные-расчёты)
+- `notebooks/sb_distillation/analysis.clj` generates the eight interactive time maps.
+- `test/` contains the automated tests and ideal-sink reference fixtures.
 
-Из корня проекта выполните команды для запуска тестов и сборки ноутбука.
+## Tests and notebook
+
+Run from the repository root.
 
 ```powershell
 clojure -M:test
 clojure -M:clay -r notebooks/sb_distillation/analysis.clj
 ```
 
-Clay создаёт HTML в `target/clay/sb_distillation.analysis.html`.
+Clay writes `target/clay/sb_distillation.analysis.html` and caches the calculated map data in `target/distillation-maps/`. [Map verification](scripts/time-maps/README.md)

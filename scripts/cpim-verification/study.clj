@@ -4,6 +4,7 @@
          '[sb-distillation.cpim.model :as model]
          '[sb-distillation.cpim.transport :as transport]
          '[sb-distillation.dgm.model :as dgm]
+         '[sb-distillation.experiments.time-grid :as grid]
          '[sb-distillation.solver :as solver])
 
 (defn model-functions [model-id]
@@ -110,17 +111,17 @@
   (let [p (reduce + state)]
     (mapv #(/ % p) state)))
 
-(defn grid-case [{:keys [solve trial derivatives prepare-trial model]}
+(defn grid-case [{:keys [solve trial derivatives prepare-trial model problem-at feeds]}
                  [temp diameter feed ref-flux ref-p2 ref-mass ref-profile]]
   (let [point [temp diameter feed]
-        problem (operating-problem point)
+        problem (problem-at point)
         {:keys [result] :as metrics} (measure solve problem)]
     (if (= :success (:status result))
       (let [prepared (prepare-trial problem)
             samples (mapv #(sampled-pressures derivatives prepared result %) stations)]
         (assert (= model (:model result)))
         (verify-solution problem result)
-        (when (= point [700 10 200])
+        (when (= point [700 10 (second feeds)])
           (prn {:baseline model :n1 (:n1 result) :reference-n1 ref-flux :n2 (:n2 problem)
                 :inlet (:state result) :reference-inlet (first ref-profile)
                 :mass-flow (:mass-flow result) :reference-mass-flow ref-mass
@@ -152,11 +153,11 @@
 (defn extrema [rows key]
   (mapv #(select-keys (apply % key rows) [:point key]) [min-key max-key]))
 
-(defn dense-grid [{:keys [solve model]} path]
-  (let [points (for [temp (range 680 721), diameter (range 60 121), feed [100 200 300]]
+(defn dense-grid [{:keys [solve model problem-at feeds feed-column]} path]
+  (let [points (for [temp (range 680 721), diameter (range 60 121), feed feeds]
                  [temp (/ diameter 10.0) feed])
         rows (mapv (fn [point]
-                     (let [problem (operating-problem point)
+                     (let [problem (problem-at point)
                            {:keys [result] :as metrics} (measure solve problem)
                            {:keys [status stage reason n1 mass-flow residual state]} result]
                        (assert (= model (:model result)))
@@ -175,6 +176,8 @@
     (println "Result frequencies:" (frequencies (column :status)))
     (doseq [row (take 3 (remove #(= :success (first (:status %))) rows))]
       (prn (select-keys row [:point :status :evaluations :attempts])))
+    (assert (every? #(= :success (first (:status %))) rows))
+    (println "Maximum absolute inlet residual (Pa):" (apply max (map #(abs (nth (:values %) 3)) rows)))
     (doseq [key [:evaluations :attempts :peak-cached-states]
             :let [values (column key)]]
       (println key {:min (apply min values) :max (apply max values)
@@ -182,7 +185,8 @@
     (when path
       (with-open [writer (io/writer path)]
         (binding [*out* writer]
-          (println "temp_c,diameter_mm,feed_ml_h,status,n1_mol_m2_s,mass_flow_kg_s,time_s,residual_pa,p1_in_pa,p2_in_pa")
+          (println (str "temp_c,diameter_mm," feed-column
+                        ",status,n1_mol_m2_s,mass_flow_kg_s,time_s,residual_pa,p1_in_pa,p2_in_pa"))
           (doseq [{:keys [point status values]} rows]
             (println (str/join "," (concat point [(name (first status))] (or values (repeat 6 "")))))))))))
 
@@ -201,14 +205,14 @@
    ["comparison"  1e-12 1e-10 1e-9]
    ["map-proposal" 1e-9 1e-7  1e-4]])
 
-(defn convergence [{:keys [solve trial prepare-trial derivatives]} grid path]
+(defn convergence [{:keys [solve trial prepare-trial derivatives problem-at feeds]} grid path]
   (with-open [writer (io/writer path)]
     (binding [*out* writer]
       (println "temp,diameter,feed,variant,mode,kind,n1,z,p1,p2,residual")
       (doseq [[temp diameter feed ref-flux] grid
               :let [point [temp diameter feed]]
-              :when (#{[680 6 300] [700 10 200] [720 12 100]} point)
-              :let [problem (operating-problem point)
+              :when (#{[680 6 (last feeds)] [700 10 (second feeds)] [720 12 (first feeds)]} point)
+              :let [problem (problem-at point)
                     prepared (prepare-trial problem)]
               [variant abs-tol rel-tol residual-tol] variants
               :let [ode-options {:abs-tol abs-tol :rel-tol rel-tol}]
@@ -231,13 +235,21 @@
 (let [[ref-path pressure-path & options] *command-line-args*
       {:keys [grid limits]} (edn/read-string (slurp ref-path))
       model (keyword (or (option-value options "--model") "cpim"))
-      {:keys [solve derivatives prepare-trial] :as functions} (model-functions model)]
+      equilibrium? (some #{"--equilibrium-receiver"} options)
+      {:keys [solve derivatives prepare-trial] :as functions}
+      (merge (model-functions model)
+             (if equilibrium?
+               {:feeds [10 20 30] :feed-column "setting_percent"
+                :problem-at (fn [[temp diameter setting]]
+                              (grid/binary-problem grid/default-study setting temp diameter))}
+               {:feeds [100 200 300] :feed-column "feed_ml_h" :problem-at operating-problem}))]
   (let [rows (mapv #(grid-case functions %) grid)
         good (filter :success rows)
         bad (remove :success rows)]
     (println "Grid successes / failures:" (count good) (count bad))
     (println "Failure frequencies:" (frequencies (map (juxt :stage :reason) bad)))
     (doseq [row (take 3 bad)] (prn row))
+    (assert (empty? bad))
     (doseq [key [:flow :hours :final-attempts :attempts :evaluations
                  :flux-error :mass-error :p2-error :residual]]
       (println key (extrema good key)))
