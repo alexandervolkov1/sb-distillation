@@ -8,7 +8,8 @@
   (:import [java.nio.charset StandardCharsets]
            [java.nio.file Files StandardCopyOption]
            [java.security MessageDigest]
-           [java.util HexFormat]))
+           [java.util HexFormat]
+           [java.util.concurrent Callable ExecutionException Executors Future]))
 
 (def default-study
   {:temperature-c [680 720 1]
@@ -88,20 +89,50 @@
 (defn- inclusive-range [[start end step]]
   (range start (inc end) step))
 
+(defn- get-row [^Future job]
+  (try
+    (.get job)
+    (catch ExecutionException ex
+      (throw (.getCause ex)))
+    (catch InterruptedException ex
+      (.interrupt (Thread/currentThread))
+      (throw ex))))
+
+(defn- parallel-rows [calculate-row rows workers]
+  (let [pool (Executors/newFixedThreadPool (int (min workers (count rows))))]
+    (try
+      (let [jobs (mapv (fn [row]
+                         (let [^Callable task (bound-fn [] (calculate-row row))]
+                           (.submit pool task)))
+                       rows)]
+        (mapv get-row jobs))
+      (finally
+        (.shutdownNow pool)))))
+
 (defn calculate-grid
-  "Return scalar time-map rows in the units of calculate-point."
+  "Return ordered scalar time-map rows in the units of calculate-point.
+  :workers is the maximum worker count. Use 1 for sequential calculation.
+  The default uses the available processors up to 12 workers."
   [{:keys [temperature-c diameter-tenths-mm settings-percent] :as study}]
-  (into []
-        (mapcat (fn [[feed t d]]
-                  (let [diameter (/ d 10.0)]
-                    (if (zero? feed)
-                      (let [point (calculate-point study :cpim feed t diameter)]
-                        [point (assoc point :model :dgm)])
-                      (mapv #(calculate-point study % feed t diameter) models)))))
-        (for [feed settings-percent
-              t (inclusive-range temperature-c)
-              d (inclusive-range diameter-tenths-mm)]
-          [feed t d])))
+  (let [workers (get study :workers (min 12 (.availableProcessors (Runtime/getRuntime))))]
+    (when-not (and (integer? workers) (<= 1 workers Integer/MAX_VALUE))
+      (throw (ex-info "Expected a positive grid worker count." {:workers workers})))
+    (let [rows (vec (for [feed settings-percent, t (inclusive-range temperature-c)] [feed t]))
+          diameters (mapv #(/ % 10.0) (inclusive-range diameter-tenths-mm))
+          calculate-row
+          (fn [[feed t]]
+            (into []
+                  (mapcat (fn [diameter]
+                            (when (.isInterrupted (Thread/currentThread))
+                              (throw (InterruptedException. "Grid row interrupted.")))
+                            (if (zero? feed)
+                              (let [point (calculate-point study :cpim feed t diameter)]
+                                [point (assoc point :model :dgm)])
+                              (mapv #(calculate-point study % feed t diameter) models))))
+                  diameters))]
+      (into [] cat (if (or (= 1 workers) (< (count rows) 2))
+                     (map calculate-row rows)
+                     (parallel-rows calculate-row rows workers))))))
 
 (def ^:private calculation-sources
   ["experiments/time_grid" "physics/pure_vapor" "physics/common" "physics/transport"
@@ -109,7 +140,7 @@
 
 (defn cache-key [study]
   (let [digest (MessageDigest/getInstance "SHA-256")]
-    (doseq [part (cons (pr-str [(clojure-version) study])
+    (doseq [part (cons (pr-str [(clojure-version) (dissoc study :workers)])
                        (map (fn [path]
                               (slurp (io/resource (str "sb_distillation/" path ".clj"))))
                             calculation-sources))]

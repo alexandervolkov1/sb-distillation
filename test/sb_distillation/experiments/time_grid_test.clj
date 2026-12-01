@@ -1,6 +1,7 @@
 (ns sb-distillation.experiments.time-grid-test
   (:require [clojure.test :refer [deftest is]]
             [sb-distillation.experiments.time-grid :as grid]
+            [sb-distillation.physics.pure-vapor :as pure]
             [sb-distillation.physics.thermodynamics :as thermo]
             [sb-distillation.solver :as solver]))
 
@@ -52,3 +53,27 @@
                      (assoc study :receiver-temp nil)
                      (assoc study :trap-pressure-drop 1.0)]]
       (is (not= key (grid/cache-key changed))))))
+
+(deftest grid-worker-test
+  (let [study (assoc grid/default-study
+                     :settings-percent [0 20]
+                     :temperature-c [699 700 1]
+                     :diameter-tenths-mm [99 100 1])
+        sequential (grid/calculate-grid (assoc study :workers 1))
+        molar-flux pure/molar-flux
+        pure-calls (atom 0)]
+    (with-redefs [pure/molar-flux (fn [& args]
+                                  (swap! pure-calls inc)
+                                  (apply molar-flux args))]
+      (is (= sequential (grid/calculate-grid (assoc study :workers 2))))
+      (is (= 4 @pure-calls)))
+    (is (= sequential (grid/calculate-grid study)))
+    (is (= (grid/cache-key (assoc study :workers 1))
+           (grid/cache-key (assoc study :workers 2))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"positive grid worker count"
+                          (grid/calculate-grid (assoc study :workers 0))))
+    (let [error (try
+                  (grid/calculate-grid (assoc study :workers 2 :gauge-torr {}))
+                  (catch clojure.lang.ExceptionInfo ex ex))]
+      (is (instance? clojure.lang.ExceptionInfo error))
+      (is (= {:setting-percent 20} (ex-data error))))))
