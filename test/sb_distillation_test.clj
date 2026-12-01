@@ -3,13 +3,13 @@
   (:require [clojure.test :refer [deftest is run-tests]]
             [sb-distillation.cpim.model-test]
             [sb-distillation.cpim.solver-test]
-            [sb-distillation.cpim.thermodynamics-test]
-            [sb-distillation.cpim.transport-test]
             [sb-distillation.dgm.model-test]
             [sb-distillation.experiments.time-grid-test]
             [sb-distillation.numerics.ode-test]
             [sb-distillation.numerics.root-test]
             [sb-distillation.physics.pure-vapor-test]
+            [sb-distillation.physics.thermodynamics-test]
+            [sb-distillation.physics.transport-test]
             [sb-distillation.reference.legacy :as model]
             [sb-distillation.solver-test]))
 
@@ -69,35 +69,6 @@
                  (model/liquid-height-from-mass
                   radius straight-length mass 0.0)))))
 
-(deftest vapor-pressure-test
-  (let [liquid-pressure
-        (fn [temp-c]
-          (model/pa-to-torr
-           (model/sb-liquid-vapor-pressure temp-c)))
-
-        solid-pressure
-        (fn [temp-c]
-          (model/pa-to-torr
-           (model/sb-solid-vapor-pressure temp-c)))]
-
-    ;; Pressure increases with temperature.
-    (is (< (liquid-pressure 650.0)
-           (liquid-pressure 700.0)
-           (liquid-pressure 750.0)))
-
-    (is (< (solid-pressure 450.0)
-           (solid-pressure 500.0)
-           (solid-pressure 550.0)))
-
-    ;; Reference values calculated from the correlations.
-    (is (< (Math/abs (- (liquid-pressure 700.0)
-                        0.48189078))
-           1.0e-6))
-
-    (is (< (Math/abs (- (solid-pressure 500.0)
-                        0.001773684))
-           1.0e-7))))
-
 (deftest legacy-transport-test
   (let [temperature 700.0
         diameter 0.012
@@ -118,10 +89,10 @@
 (defn -main
   [& _]
   (let [{:keys [fail error]} (run-tests 'sb-distillation-test
-                                       'sb-distillation.cpim.transport-test
+                                       'sb-distillation.physics.transport-test
                                        'sb-distillation.cpim.model-test
                                        'sb-distillation.cpim.solver-test
-                                       'sb-distillation.cpim.thermodynamics-test
+                                       'sb-distillation.physics.thermodynamics-test
                                        'sb-distillation.dgm.model-test
                                        'sb-distillation.experiments.time-grid-test
                                        'sb-distillation.solver-test

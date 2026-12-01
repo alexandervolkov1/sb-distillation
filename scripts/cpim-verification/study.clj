@@ -2,9 +2,9 @@
          '[clojure.java.io :as io]
          '[clojure.string :as str]
          '[sb-distillation.cpim.model :as model]
-         '[sb-distillation.cpim.transport :as transport]
          '[sb-distillation.dgm.model :as dgm]
          '[sb-distillation.experiments.time-grid :as grid]
+         '[sb-distillation.physics.transport :as transport]
          '[sb-distillation.solver :as solver])
 
 (defn model-functions [model-id]

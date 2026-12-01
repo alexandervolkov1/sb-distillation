@@ -1,7 +1,8 @@
 (ns sb-distillation.cpim.model-test
   (:require [clojure.test :refer [deftest is testing]]
             [sb-distillation.cpim.model :as model]
-            [sb-distillation.cpim.transport :as transport]))
+            [sb-distillation.physics.common :as physics]
+            [sb-distillation.physics.transport :as transport]))
 
 (def ^:private temperature 973.15)
 (def ^:private diameter 0.012)
@@ -86,25 +87,25 @@
 
 (defn- prepare-reference-tube
   []
-  (model/prepare-coefficients transport/default-parameters temperature diameter))
+  (physics/prepare-coefficients transport/default-parameters temperature diameter))
 
 (deftest molecular-resistance-test
   (let [{:keys [rt ak]} reference-constants
-        base (model/molecular-resistance rt diameter)]
+        base (physics/molecular-resistance rt diameter)]
     (testing "Independent resistance values for two isothermal tubes"
       (is (close? ak base))
       (is (close? (:ak alternate-constants)
-                  (model/molecular-resistance (:rt alternate-constants) 0.008))))
+                  (physics/molecular-resistance (:rt alternate-constants) 0.008))))
     (testing "Inverse diameter and square-root temperature scaling at fixed R"
-      (is (close? (/ base 2.0) (model/molecular-resistance rt (* 2.0 diameter))))
-      (is (close? (* 2.0 base) (model/molecular-resistance (* 4.0 rt) diameter))))))
+      (is (close? (/ base 2.0) (physics/molecular-resistance rt (* 2.0 diameter))))
+      (is (close? (* 2.0 base) (physics/molecular-resistance (* 4.0 rt) diameter))))))
 
 (deftest prepare-coefficients-test
   (testing "Complete map for the default parameters"
     (check-coefficient-map reference-constants (prepare-reference-tube)))
   (testing "Complete map with changed physical constants, species and Sutherland parameters"
     (check-coefficient-map alternate-constants
-                           (model/prepare-coefficients alternate-parameters 650.0 0.008))))
+                           (physics/prepare-coefficients alternate-parameters 650.0 0.008))))
 
 (deftest effective-diffusivity-test
   (let [{:keys [k12 dk1 dk2]} reference-constants]
@@ -132,11 +133,11 @@
     (testing "Numerical references at different compositions and pressures"
       (doseq [[_ {:keys [p x1 x2 mu inverse-ac]}] local-reference-cases]
         (is (close? inverse-ac
-                    (model/inverse-continuum-resistance p mu rt diameter x1 x2 sqrt-m1 sqrt-m2)))))
+                    (physics/inverse-continuum-resistance p mu rt diameter x1 x2 sqrt-m1 sqrt-m2)))))
     (testing "Pressure, diameter, and viscosity scaling at fixed composition"
       (let [[_ {:keys [p x1 x2 mu inverse-ac]}] (first local-reference-cases)
             resistance (fn [pressure viscosity tube-diameter]
-                         (model/inverse-continuum-resistance pressure viscosity rt tube-diameter
+                         (physics/inverse-continuum-resistance pressure viscosity rt tube-diameter
                                                              x1 x2 sqrt-m1 sqrt-m2))]
         (is (close? (* 2.0 inverse-ac) (resistance (* 2.0 p) mu diameter)))
         (is (close? (* 4.0 inverse-ac) (resistance p mu (* 2.0 diameter))))
@@ -147,15 +148,15 @@
   (let [ak (:ak reference-constants)]
     (testing "Numerical references"
       (doseq [[_ {:keys [inverse-ac a]}] local-reference-cases]
-        (is (close? a (model/pressure-resistance inverse-ac ak)))))
+        (is (close? a (physics/pressure-resistance inverse-ac ak)))))
     (testing "Molecular and continuum limits and equal resistances"
       (let [ratio 1.0e-6
             low-inverse-ac (/ ratio ak)
             high-inverse-ac (/ 1.0 (* ratio ak))]
-        (is (close? ak (model/pressure-resistance low-inverse-ac ak) 0.0 ratio))
+        (is (close? ak (physics/pressure-resistance low-inverse-ac ak) 0.0 ratio))
         (is (close? (/ 1.0 high-inverse-ac)
-                    (model/pressure-resistance high-inverse-ac ak) 0.0 ratio))
-        (is (close? (/ ak 2.0) (model/pressure-resistance (/ 1.0 ak) ak)))))))
+                    (physics/pressure-resistance high-inverse-ac ak) 0.0 ratio))
+        (is (close? (/ ak 2.0) (physics/pressure-resistance (/ 1.0 ak) ak)))))))
 
 (deftest local-coefficients-test
   (let [coefficients (prepare-reference-tube)]

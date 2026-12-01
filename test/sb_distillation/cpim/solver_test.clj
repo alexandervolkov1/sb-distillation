@@ -3,9 +3,9 @@
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [sb-distillation.cpim.model :as model]
-            [sb-distillation.cpim.solver :as solver]
-            [sb-distillation.cpim.transport :as transport]
-            [sb-distillation.solver :as shared-solver]))
+            [sb-distillation.physics.common :as physics]
+            [sb-distillation.physics.transport :as transport]
+            [sb-distillation.solver :as solver]))
 
 (def conditions
   {:temp 973.15 :diameter 0.010 :length 0.500
@@ -81,7 +81,7 @@
     (doseq [[key value] expected]
       (is (near? value (key problem) (* 1e-13 value)) (name key)))
     (is (= [0.0 (:outlet reference)] (:outlet-state problem)))
-    (is (= (model/prepare-coefficients transport/default-parameters 973.15 0.010)
+    (is (= (physics/prepare-coefficients transport/default-parameters 973.15 0.010)
            (:coefficients problem))))
   (testing "The solver forwards supplied constants and reference conditions"
     (let [params (into {} (map (fn [[key value]] [key (* 1.1 value)]))
@@ -95,7 +95,7 @@
       (is (near? (/ expected-flow area) n2 1e-16))
       (is (= (:sb4-molar-mass params) sb4-molar-mass))
       (is (= [0.0 4.0] outlet-state))
-      (is (= (model/prepare-coefficients params 973.15 0.012) coefficients))))
+      (is (= (physics/prepare-coefficients params 973.15 0.012) coefficients))))
   (testing "Zero hydrogen feed is allowed when the outlet remains pressurized"
     (let [p (solver/prepare-problem transport/default-parameters
                                     (assoc conditions :ref-volumetric-flow 0.0))
@@ -220,7 +220,7 @@
 (deftest trial-integration-test
   (let [problem (baseline)]
     (doseq [{:keys [n1 profile outlet-derivatives]} (:trials reference)
-            :let [trial (solver/evaluate-trial problem n1 profile-options)]]
+            :let [trial (solver/evaluate-trial model/pressure-derivatives problem n1 profile-options)]]
       (testing (str "N1 = " n1)
         (assert-profile-boundaries problem trial)
         (is (= n1 (:n1 trial)))
@@ -234,13 +234,13 @@
             (is (near? expected (/ (- pb pa) dz) 0.01))))
         (when (zero? n1)
           (is (every? #(zero? (first (:state %))) (:profile trial))))))
-    (is (not (contains? (solver/integrate-trial problem 0.0) :residual)))
+    (is (not (contains? (solver/integrate-trial model/pressure-derivatives problem 0.0) :residual)))
     (doseq [n1 [-1.0 ##NaN ##Inf ##-Inf "0" nil -1e-500M 1e-500M]]
-      (is (= {:n1 n1} (ex-data-from #(solver/integrate-trial problem n1)))))))
+      (is (= {:n1 n1} (ex-data-from #(solver/integrate-trial model/pressure-derivatives problem n1)))))))
 
 (deftest integration-failure-preserves-diagnostics-test
   (let [problem (baseline)
-        failed (solver/evaluate-trial problem (:n1 reference) {:max-attempts 1})]
+        failed (solver/evaluate-trial model/pressure-derivatives problem (:n1 reference) {:max-attempts 1})]
     (is (= [:failed :max-attempts 1] ((juxt :status :reason :attempts) failed)))
     (is (pos? (:z failed)))
     (is (= (:state failed) (:state (peek (:profile failed)))))
@@ -249,7 +249,7 @@
     (testing "Neither a trial nor solve allows ODE options to override the physical predicate"
       (with-redefs [model/pressure-derivatives (constantly [1.0 0.0])]
         (let [opts {:valid-state? (constantly true) :initial-step 0.01 :min-step 0.01}
-              trial (solver/evaluate-trial problem 0.0 opts)
+              trial (solver/evaluate-trial model/pressure-derivatives problem 0.0 opts)
               result (solver/solve problem {:ode-options opts})]
           (is (= [:failed :step-too-small] ((juxt :status :reason) trial)))
           (is (= :invalid-state (get-in trial [:last-rejection :reason])))
@@ -269,45 +269,45 @@
 
 (deftest bracket-search-test
   (is (near? (:molecular-flux reference) (solver/molecular-flux-estimate (baseline)) 1e-16))
-  (let [result (solver/find-shooting-bracket (baseline))]
+  (let [result (solver/find-shooting-bracket model/pressure-derivatives (baseline))]
     (is (= :success (:status result)))
     (is (neg? (get-in result [:lower-trial :residual])))
     (is (pos? (get-in result [:upper-trial :residual])))
     (is (apply < (first (:bracket result)) [(:n1 reference) (second (:bracket result))])))
   (let [calls (atom [])
         opts {:max-attempts 20}]
-    (with-redefs [shared-solver/molecular-flux-estimate (constantly 1.0)
-                  shared-solver/evaluate-trial (trial-evaluator calls #(- % 4.0))]
-      (let [result (solver/find-shooting-bracket {} opts 4)]
+    (with-redefs [solver/molecular-flux-estimate (constantly 1.0)
+                  solver/evaluate-trial (trial-evaluator calls #(- % 4.0))]
+      (let [result (solver/find-shooting-bracket model/pressure-derivatives {} opts 4)]
         (is (= (mapv #(vector % opts) [0.0 1.0 2.0 4.0]) @calls))
         (is (= [:success [2.0 4.0] 4] ((juxt :status :bracket :trials) result)))
         (is (= -2.0 (get-in result [:lower-trial :residual])))
         (is (= 0.0 (get-in result [:upper-trial :residual]))))
       (reset! calls [])
-      (let [result (solver/find-shooting-bracket {} opts 3)]
+      (let [result (solver/find-shooting-bracket model/pressure-derivatives {} opts 3)]
         (is (= [0.0 1.0 2.0] (mapv first @calls)))
         (is (= [:failed :max-trials 3] ((juxt :status :reason :trials) result)))
         (is (= 2.0 (get-in result [:lower-trial :n1]))))))
   (doseq [limit [1 0 2.5 nil]]
     (is (= {:max-trials limit}
-           (ex-data-from #(solver/find-shooting-bracket (baseline) {} limit))))))
+           (ex-data-from #(solver/find-shooting-bracket model/pressure-derivatives (baseline) {} limit))))))
 
 (deftest rejected-bracket-trials-test
   (let [calls (atom [])
         failed {:status :failed :reason :step-too-small :attempts 7 :z 0.2
                 :state [2.0 0.01] :last-rejection {:reason :invalid-state}}]
-    (with-redefs [shared-solver/molecular-flux-estimate (constantly 1.0)
-                  shared-solver/evaluate-trial (trial-evaluator calls #(if (= 2.0 %) failed -1.0))]
-      (let [result (solver/find-shooting-bracket {} {} 10)]
+    (with-redefs [solver/molecular-flux-estimate (constantly 1.0)
+                  solver/evaluate-trial (trial-evaluator calls #(if (= 2.0 %) failed -1.0))]
+      (let [result (solver/find-shooting-bracket model/pressure-derivatives {} {} 10)]
         (is (= [0.0 1.0 2.0] (mapv first @calls)))
         (is (= [:failed :integration-failed 3] ((juxt :status :reason :trials) result)))
         (is (= failed (select-keys (:trial result) (keys failed))))
         (is (not (contains? (:trial result) :residual)))
         (is (= 1.0 (get-in result [:lower-trial :n1])))))
     (reset! calls [])
-    (with-redefs [shared-solver/molecular-flux-estimate (constantly Double/MAX_VALUE)
-                  shared-solver/evaluate-trial (trial-evaluator calls (constantly -1.0))]
-      (let [result (solver/find-shooting-bracket {} {} 10)]
+    (with-redefs [solver/molecular-flux-estimate (constantly Double/MAX_VALUE)
+                  solver/evaluate-trial (trial-evaluator calls (constantly -1.0))]
+      (let [result (solver/find-shooting-bracket model/pressure-derivatives {} {} 10)]
         (is (= [0.0 Double/MAX_VALUE] (mapv first @calls)))
         (is (= [:failed :invalid-upper-flux ##Inf 2]
                ((juxt :status :reason :upper-n1 :trials) result)))))))
@@ -341,7 +341,7 @@
         derivatives (fn [{:keys [rt]} _p1 _p2 n1 n2]
                       (swap! fluxes conj n1)
                       [(- (* 2.0 rt n1)) (- (* 2.0 n2))])
-        result (shared-solver/solve-with derivatives problem)]
+        result (solver/solve-with derivatives problem)]
     (assert-profile-boundaries problem result)
     (is (= [0.0 6.0 3.0] (vec (distinct @fluxes))))
     (is (near? 3.0 (:n1 result) 1e-12))
@@ -356,8 +356,8 @@
         problem {:area 0.25 :sb4-molar-mass 0.5}]
     (doseq [[root expected] [[4.0 [0.0 4.0]] [1.5 [0.0 4.0 2.0 1.0 1.5]]]]
       (reset! calls [])
-      (with-redefs [shared-solver/molecular-flux-estimate (constantly 4.0)
-                    shared-solver/evaluate-trial (trial-evaluator calls #(- % root))]
+      (with-redefs [solver/molecular-flux-estimate (constantly 4.0)
+                    solver/evaluate-trial (trial-evaluator calls #(- % root))]
         (let [result (solver/solve problem)]
           (is (= expected (mapv first @calls)))
           (is (= [:success root 0.0 (* root 0.125) 2]
@@ -377,8 +377,8 @@
              ["Infinity" ##Inf :non-finite-residual]]]
       (testing label
         (reset! calls [])
-        (with-redefs [shared-solver/molecular-flux-estimate (constantly 4.0)
-                      shared-solver/evaluate-trial (trial-evaluator calls {0.0 -1.0 4.0 1.0 2.0 mid-value})]
+        (with-redefs [solver/molecular-flux-estimate (constantly 4.0)
+                      solver/evaluate-trial (trial-evaluator calls {0.0 -1.0 4.0 1.0 2.0 mid-value})]
           (let [result (solver/solve {} {:max-iterations 1})]
             (is (= [0.0 4.0 2.0] (mapv first @calls)))
             (is (= [:failed :shooting expected-reason] ((juxt :status :stage :reason) result)))
@@ -387,8 +387,8 @@
             (is (not (contains? result :mass-flow)))
             (when (map? mid-value)
               (is (= failed (select-keys (:trial result) (keys failed)))))))))
-    (with-redefs [shared-solver/molecular-flux-estimate (constantly 4.0)
-                  shared-solver/evaluate-trial (trial-evaluator calls {0.0 -1.0 4.0 ##NaN})]
+    (with-redefs [solver/molecular-flux-estimate (constantly 4.0)
+                  solver/evaluate-trial (trial-evaluator calls {0.0 -1.0 4.0 ##NaN})]
       (let [result (solver/solve {})]
         (is (= [:failed :bracketing :non-finite-residual] ((juxt :status :stage :reason) result)))
         (is (not (contains? result :mass-flow)))))))

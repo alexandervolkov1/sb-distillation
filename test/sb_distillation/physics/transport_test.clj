@@ -1,6 +1,6 @@
-(ns sb-distillation.cpim.transport-test
+(ns sb-distillation.physics.transport-test
   (:require [clojure.test :refer [deftest is testing]]
-            [sb-distillation.cpim.transport :as transport]))
+            [sb-distillation.physics.transport :as transport]))
 
 (def ^:private parameters transport/default-parameters)
 (def ^:private hot-temperature 973.15)

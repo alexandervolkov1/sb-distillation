@@ -2,7 +2,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]
-            [sb-distillation.cpim.solver :as cpim]
+            [sb-distillation.cpim.model :as cpim]
             [sb-distillation.cpim.solver-test :refer [conditions]]
             [sb-distillation.dgm.model :as dgm]
             [sb-distillation.physics.transport :as transport]
@@ -38,17 +38,14 @@
 
 (deftest model-selection-test
   (let [problem (baseline)
-        cpim-result (cpim/solve problem)
+        cpim-result (solver/solve-with cpim/pressure-derivatives problem)
         default-result (solver/solve problem)]
     (is (= :cpim (:model default-result)))
     (is (= default-result (solver/solve problem {:model :cpim})))
     (is (= cpim-result (dissoc default-result :model)))
-    (is (= cpim-result (cpim/solve problem {:model :cpim})))
     (doseq [model [:unknown nil]]
       (is (= {:model model :supported-models [:cpim :dgm]}
-             (exception-data #(solver/solve problem {:model model})))))
-    (is (= {:model :dgm :supported-models [:cpim]}
-           (exception-data #(cpim/solve problem {:model :dgm}))))))
+             (exception-data #(solver/solve problem {:model model})))))))
 
 (deftest dgm-baseline-test
   (let [problem (baseline)
@@ -83,7 +80,7 @@
       (let [result (solver/solve problem (assoc options :model model))]
         (is (= [:failed :bracketing :integration-failed model]
                ((juxt :status :stage :reason :model) result)))))
-    (is (= (cpim/solve problem options)
+    (is (= (solver/solve-with cpim/pressure-derivatives problem options)
            (dissoc (solver/solve problem options) :model)))))
 
 (deftest sequential-model-solves-preserve-prepared-problem-test
