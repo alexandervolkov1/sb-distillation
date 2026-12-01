@@ -6,6 +6,7 @@
             [sb-distillation.cpim.thermodynamics-test]
             [sb-distillation.cpim.transport-test]
             [sb-distillation.dgm.model-test]
+            [sb-distillation.experiments.time-grid-test]
             [sb-distillation.numerics.ode-test]
             [sb-distillation.numerics.root-test]
             [sb-distillation.physics.pure-vapor-test]
@@ -122,6 +123,7 @@
                                        'sb-distillation.cpim.solver-test
                                        'sb-distillation.cpim.thermodynamics-test
                                        'sb-distillation.dgm.model-test
+                                       'sb-distillation.experiments.time-grid-test
                                        'sb-distillation.solver-test
                                        'sb-distillation.physics.pure-vapor-test
                                        'sb-distillation.numerics.ode-test

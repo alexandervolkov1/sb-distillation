@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is]]
             [sb-distillation.cpim.model :as cpim]
             [sb-distillation.dgm.model :as dgm]
+            [sb-distillation.numerics.ode :as ode]
             [sb-distillation.physics.common :as physics]
             [sb-distillation.physics.pure-vapor :as pure]
             [sb-distillation.physics.thermodynamics :as thermo]
@@ -10,6 +11,30 @@
 
 (defn- relative-error [expected actual]
   (abs (- (/ actual expected) 1.0)))
+
+(deftest pure-vapor-finite-outlet-test
+  (let [params transport/default-parameters
+        temp 973.15
+        diameter 0.01
+        length 0.5
+        p-in (thermo/sb-liquid-vapor-pressure temp)
+        p-out (thermo/sb-solid-vapor-pressure 783.15)
+        flux (pure/molar-flux params temp diameter length p-out)
+        tube (physics/prepare-coefficients params temp diameter)]
+    (is (< (relative-error 0.04205447106604213 flux) 1e-13))
+    (is (= (pure/molar-flux params temp diameter length)
+           (pure/molar-flux params temp diameter length 0.0)))
+    (is (zero? (pure/molar-flux params temp diameter length p-in)))
+    (is (neg? (pure/molar-flux params temp diameter length (+ p-in 1.0))))
+    (doseq [[derivatives coefficients]
+            [[cpim/pressure-derivatives tube]
+             [dgm/pressure-derivatives (dgm/prepare-coefficients tube)]]]
+      (let [rhs (fn [_z [p1 p2]] (derivatives coefficients p1 p2 flux 0.0))
+            {:keys [status state]} (ode/integrate rhs length 0.0 [p-out 0.0]
+                                                  {:abs-tol 1e-10 :rel-tol 1e-9})]
+        (is (= :success status))
+        (is (< (abs (- p-in (first state))) 1e-6))
+        (is (zero? (second state)))))))
 
 (deftest pure-vapor-reference-test
   ;; SI values evaluated with 60-digit Decimal arithmetic, including the

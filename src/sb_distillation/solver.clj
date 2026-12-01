@@ -84,6 +84,11 @@
   [gauge-pressure pressure-drop]
   (+ gauge-pressure pressure-drop))
 
+(defn outlet-total-pressure
+  "p(L) - Total outlet pressure in Pa from the prepared partial pressures in Pa."
+  [{[p1 p2] :outlet-state}]
+  (+ p1 p2))
+
 (defn- normalize-inputs [inputs positive-keys nonnegative-keys]
   (into {}
         (for [[keys allow-zero?] [[positive-keys false] [nonnegative-keys true]]
@@ -107,21 +112,29 @@
 (defn prepare-problem
   "Prepare constant coefficients and boundary conditions
   for the tube boundary-value problem.
-  All quantities are in SI units. Required inputs are numeric and
-  strictly positive, with zero also allowed for the Sutherland constant,
-  reference volumetric flow, gauge pressure, and trap pressure drop.
+  Supply p_1(L) as :sb4-outlet-pressure in Pa (default zero).
+  Supply n_dot_2 as :hydrogen-molar-flow in mol/s or use the reference
+  volumetric flow in m^3/s with reference pressure in Pa and temperature
+  in K. Only the reference-volume path returns :hydrogen-throughput.
+  Tube temperature is in K, geometry in m, and gauge and trap pressures
+  in Pa. Zero is allowed for feeds, Sb4 outlet, gauge and trap pressures,
+  and the Sutherland constant. The sum of gauge and trap pressure is positive.
   Signs are checked before conversion to double. Nonfinite conversions
   and nonzero inputs rounded to zero are rejected. Derived quantities
-  must be positive and finite, with zero allowed for the hydrogen flow
-  quantities only when the supplied volumetric flow is zero.
+  must be positive and finite, with zero allowed for hydrogen flow
+  quantities when the supplied feed is zero.
   ExceptionInfo identifies invalid inputs by :parameter and invalid
   computed values by :quantity."
   [params conditions]
-  (let [{:keys [temp diameter length ref-pressure ref-temp
-                ref-volumetric-flow gauge-pressure trap-pressure-drop]}
-        (normalize-inputs conditions
-                          [:temp :diameter :length :ref-pressure :ref-temp]
-                          [:ref-volumetric-flow :gauge-pressure :trap-pressure-drop])
+  (let [molar-feed? (contains? conditions :hydrogen-molar-flow)
+        {:keys [temp diameter length gauge-pressure trap-pressure-drop sb4-outlet-pressure]}
+        (normalize-inputs (merge {:sb4-outlet-pressure 0.0} conditions)
+                          [:temp :diameter :length]
+                          [:gauge-pressure :trap-pressure-drop :sb4-outlet-pressure])
+        {:keys [ref-pressure ref-temp ref-volumetric-flow hydrogen-molar-flow]}
+        (if molar-feed?
+          (normalize-inputs conditions [] [:hydrogen-molar-flow])
+          (normalize-inputs conditions [:ref-pressure :ref-temp] [:ref-volumetric-flow]))
         params (normalize-inputs params
                                  [:gas-const :boltzmann-const :avogadro-const
                                   :sb4-molar-mass :h2-molar-mass
@@ -135,27 +148,33 @@
         p1-in (checked-quantity :p1-in (thermo/sb-liquid-vapor-pressure temp) false)
         p2-out (checked-quantity :p2-out (outlet-hydrogen-pressure
                                          gauge-pressure trap-pressure-drop) false)
-        rt-ref (checked-quantity :rt-ref (reference-rt params ref-temp) false)
-        zero-feed? (zero? ref-volumetric-flow)
-        throughput (checked-quantity :hydrogen-throughput
-                                     (hydrogen-throughput ref-pressure ref-volumetric-flow)
-                                     zero-feed?)
-        molar-flow (checked-quantity :hydrogen-molar-flow (/ throughput rt-ref) zero-feed?)
+        outlet-state [sb4-outlet-pressure p2-out]
+        _ (checked-quantity :outlet-pressure (outlet-total-pressure {:outlet-state outlet-state}) false)
+        zero-feed? (zero? (if molar-feed? hydrogen-molar-flow ref-volumetric-flow))
+        [molar-flow throughput]
+        (if molar-feed?
+          [hydrogen-molar-flow nil]
+          (let [rt-ref (checked-quantity :rt-ref (reference-rt params ref-temp) false)
+                throughput (checked-quantity :hydrogen-throughput
+                                             (hydrogen-throughput ref-pressure ref-volumetric-flow)
+                                             zero-feed?)]
+            [(checked-quantity :hydrogen-molar-flow (/ throughput rt-ref) zero-feed?)
+             throughput]))
         n2 (checked-quantity :n2 (/ molar-flow area) zero-feed?)
         coefficients (physics/prepare-coefficients
                       params temp diameter)]
 
-    {:temp                temp
+    (cond-> {:temp        temp
      :diameter            diameter
      :length              length
      :area                area
      :sb4-molar-mass       (:sb4-molar-mass params)
-     :hydrogen-throughput throughput
      :hydrogen-molar-flow molar-flow
      :n2                  n2
      :p1-in               p1-in
-     :outlet-state        [0.0 p2-out]
-     :coefficients        coefficients}))
+     :outlet-state        outlet-state
+     :coefficients        coefficients}
+      throughput (assoc :hydrogen-throughput throughput))))
 
 (defn integrate-trial
   "Integrate a trial pressure profile backward from z = L to z = 0.
@@ -212,10 +231,13 @@
 (defn molecular-flux-estimate
   "N_{1,mol} - Sb4 molar flux estimate
   in the free-molecular limit, in mol/(m^2*s).
-  Used as the initial shooting bracket scale."
-  [{:keys [length p1-in coefficients]}]
-  (let [{:keys [rt dk1]} coefficients]
-    (/ (* dk1 p1-in)
+  Used as the initial shooting bracket scale. Pressures in Pa, length in m."
+  [{:keys [length p1-in coefficients] [p1-out] :outlet-state}]
+  (let [{:keys [rt dk1]} coefficients
+        pressure-rise (- p1-in p1-out)]
+    ;; In a binary mixture the zero-flux trial determines the lower
+    ;; residual sign. Retain a positive trial scale even with no pressure rise.
+    (/ (* dk1 (if (pos? pressure-rise) pressure-rise p1-in))
        (* rt length))))
 
 (defn find-shooting-bracket

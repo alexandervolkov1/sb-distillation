@@ -14,6 +14,28 @@
 (defn- exception-data [f]
   (try (f) nil (catch clojure.lang.ExceptionInfo ex (ex-data ex))))
 
+(deftest explicit-outlet-and-molar-feed-test
+  (let [params transport/default-parameters
+        legacy (baseline)
+        ideal (solver/prepare-problem params (assoc conditions :sb4-outlet-pressure 0.0))
+        molar-conditions (-> conditions
+                             (dissoc :ref-volumetric-flow :ref-temp :ref-pressure)
+                             (assoc :hydrogen-molar-flow (:hydrogen-molar-flow legacy)))
+        molar (solver/prepare-problem params molar-conditions)
+        receiver (solver/prepare-problem params (assoc molar-conditions :sb4-outlet-pressure 0.35))
+        {:keys [rt dk1]} (:coefficients receiver)]
+    (is (= legacy ideal))
+    (is (= (dissoc ideal :hydrogen-throughput) molar))
+    (is (= (/ (* dk1 (- (:p1-in receiver) 0.35)) (* rt (:length receiver)))
+           (solver/molecular-flux-estimate receiver)))
+    (doseq [model [:cpim :dgm]]
+      (is (= (solver/solve legacy {:model model}) (solver/solve ideal {:model model})))
+      (is (= (solver/solve ideal {:model model}) (solver/solve molar {:model model}))))
+    (doseq [[key value] [[:sb4-outlet-pressure -0.01] [:sb4-outlet-pressure ##Inf]
+                         [:hydrogen-molar-flow -0.01] [:hydrogen-molar-flow ##NaN]]]
+      (is (= key (:parameter (exception-data #(solver/prepare-problem
+                                              params (assoc molar-conditions key value)))))))))
+
 (deftest model-selection-test
   (let [problem (baseline)
         cpim-result (cpim/solve problem)

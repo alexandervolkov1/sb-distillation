@@ -2,6 +2,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [sb-distillation.physics.pure-vapor :as pure]
+            [sb-distillation.physics.thermodynamics :as thermo]
             [sb-distillation.physics.transport :as transport]
             [sb-distillation.solver :as solver])
   (:import [java.nio.charset StandardCharsets]
@@ -12,59 +13,84 @@
 (def default-study
   {:temperature-c [680 720 1]
    :diameter-tenths-mm [60 120 1]
-   :feeds-ml-h [0 100 200 300]
-   :gauge-torr {100 0.02010, 150 0.02870, 200 0.03680, 250 0.04465, 300 0.05110}
+   :settings-percent [0 10 20 30]
+   :gauge-torr {10 0.02010, 15 0.02870, 20 0.03680, 25 0.04465, 30 0.05110}
+   :regulator {:max-n2-l-h 0.9 :h2-correction 1.01
+               :ref-temp 293.15 :ref-pressure 101325.0}
    :length 0.500
    :mass 0.500
-   :ref-temp 293.15
-   :ref-pressure 101325.0
+   :receiver-temp 783.15
    :trap-pressure-drop 0.0
    :physical-parameters transport/default-parameters
    :solver-options solver/default-solver-options})
 
 (def models [:cpim :dgm])
 
+(defn hydrogen-flow-ml-h
+  "V_dot_ref - Reference H2 volumetric flow in ml/h.
+  Nitrogen full scale in l/h, H2 correction dimensionless, setting in percent."
+  [{:keys [max-n2-l-h h2-correction]} setting-percent]
+  (* 1000.0 max-n2-l-h h2-correction (/ setting-percent 100.0)))
+
+(defn receiver-pressure
+  "p_1(L) - Sb4 partial pressure in Pa above solid antimony.
+  Receiver temperature in K. A nil temperature selects an ideal sink."
+  [{:keys [receiver-temp]}]
+  (if (some? receiver-temp) (thermo/sb-solid-vapor-pressure receiver-temp) 0.0))
+
+(defn binary-problem
+  "Prepare the binary experiment in SI from the RRG setting in percent,
+  source temperature in °C and inner diameter in mm."
+  [{:keys [regulator length gauge-torr trap-pressure-drop physical-parameters] :as study}
+   setting-percent temp-c diameter-mm]
+  (let [gauge (get gauge-torr setting-percent)]
+    (when-not gauge
+      (throw (ex-info "Missing gauge reading." {:setting-percent setting-percent})))
+    (solver/prepare-problem
+     physical-parameters
+     (merge (select-keys regulator [:ref-temp :ref-pressure])
+            {:temp (+ temp-c 273.15) :diameter (* diameter-mm 1e-3) :length length
+             :ref-volumetric-flow (/ (hydrogen-flow-ml-h regulator setting-percent) 3.6e9)
+             :sb4-outlet-pressure (receiver-pressure study)
+             :gauge-pressure (* gauge (/ 101325.0 760.0))
+             :trap-pressure-drop trap-pressure-drop}))))
+
 (defn calculate-point
   "Compute one operating point. Inputs at the experiment boundary are °C,
-  mm and ml/h. Solver inputs, :mass-flow [kg/s], and :seconds use SI."
-  [{:keys [length mass ref-temp ref-pressure trap-pressure-drop gauge-torr
-           physical-parameters solver-options]}
-   model h2-flow temp-c diameter-mm]
+  mm and RRG percent. Mass flow in kg/s, time in s and days, pressure in Pa."
+  [{:keys [length mass regulator physical-parameters solver-options] :as study}
+   model setting-percent temp-c diameter-mm]
   (let [temperature (+ temp-c 273.15)
         diameter (* diameter-mm 1e-3)
-        point {:model model :h2-flow h2-flow :temp-c temp-c :diameter-mm diameter-mm}
-        mass-flow
-        (if (zero? h2-flow)
-          (solver/sb-mass-flow
-           (pure/molar-flux physical-parameters temperature diameter length)
-           (solver/cross-sectional-area diameter) (:sb4-molar-mass physical-parameters))
-          (let [gauge (get gauge-torr h2-flow)
-                _ (when-not gauge (throw (ex-info "Missing gauge reading." point)))
-                problem (solver/prepare-problem
-                         physical-parameters
-                         {:temp temperature :diameter diameter :length length
-                          :ref-temp ref-temp :ref-pressure ref-pressure
-                          :ref-volumetric-flow (/ (* h2-flow 1e-6) 3600.0)
-                          :gauge-pressure (* gauge (/ 101325.0 760.0))
-                          :trap-pressure-drop trap-pressure-drop})
+        point {:model model :setting-percent setting-percent :temp-c temp-c :diameter-mm diameter-mm
+               :h2-flow (hydrogen-flow-ml-h regulator setting-percent)}
+        [mass-flow pressure]
+        (if (zero? setting-percent)
+          (let [p-out (receiver-pressure study)]
+            [(solver/sb-mass-flow
+              (pure/molar-flux physical-parameters temperature diameter length p-out)
+              (solver/cross-sectional-area diameter) (:sb4-molar-mass physical-parameters))
+             p-out])
+          (let [problem (binary-problem study setting-percent temp-c diameter-mm)
                 result (solver/solve problem (assoc solver-options :model model))]
             (when-not (= :success (:status result))
               (throw (ex-info "Tube solve failed."
                               (merge point (select-keys result [:stage :reason :root-result])))))
-            (:mass-flow result)))
-        seconds (solver/distillation-time mass mass-flow)]
-    (when-not (and (Double/isFinite mass-flow) (pos? mass-flow)
-                   (Double/isFinite seconds) (pos? seconds))
-      (throw (ex-info "Expected finite positive mass flow and time."
-                      (assoc point :mass-flow mass-flow :seconds seconds))))
-    (assoc point :mass-flow mass-flow :seconds seconds :days (/ seconds 86400.0))))
+            [(:mass-flow result) (solver/outlet-total-pressure problem)]))]
+    (when-not (and (Double/isFinite mass-flow) (pos? mass-flow))
+      (throw (ex-info "Expected finite positive mass flow." (assoc point :mass-flow mass-flow))))
+    (let [seconds (solver/distillation-time mass mass-flow)]
+      (when-not (and (Double/isFinite seconds) (pos? seconds))
+        (throw (ex-info "Expected finite positive time." (assoc point :seconds seconds))))
+      (assoc point :mass-flow mass-flow :outlet-pressure pressure
+             :seconds seconds :days (/ seconds 86400.0)))))
 
 (defn- inclusive-range [[start end step]]
   (range start (inc end) step))
 
 (defn calculate-grid
   "Return scalar time-map rows in the units of calculate-point."
-  [{:keys [temperature-c diameter-tenths-mm feeds-ml-h] :as study}]
+  [{:keys [temperature-c diameter-tenths-mm settings-percent] :as study}]
   (into []
         (mapcat (fn [[feed t d]]
                   (let [diameter (/ d 10.0)]
@@ -72,7 +98,7 @@
                       (let [point (calculate-point study :cpim feed t diameter)]
                         [point (assoc point :model :dgm)])
                       (mapv #(calculate-point study % feed t diameter) models)))))
-        (for [feed feeds-ml-h
+        (for [feed settings-percent
               t (inclusive-range temperature-c)
               d (inclusive-range diameter-tenths-mm)]
           [feed t d])))
