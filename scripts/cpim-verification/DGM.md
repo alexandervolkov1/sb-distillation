@@ -11,7 +11,7 @@ The standard and tight SciPy settings are `(rtol, atol_p, xtol_N1) = (2e-11, 2e-
 | CPIM | 7.82e-13 | 1.28e-9 | 1.21e-9 |
 | DGM | 1.97e-12 | 2.93e-9 | 2.75e-9 |
 
-Run the following commands from the repository root with Python 3.14.6, NumPy 2.5.5 and SciPy 1.18.1. The ordinary Clojure tests read the committed baseline fixtures and require no Python installation. The dense CSVs contain per-model scalar results in SI for later use. [CPIM fixture](../../test/fixtures/cpim-reference.edn) · [DGM fixture](../../test/fixtures/dgm-reference.edn)
+Run the following commands from the repository root with Python 3.14.6, NumPy 2.5.5 and SciPy 1.18.1. Git revision `6d72949aa5da4b5a3ed7641ee0b46d1cb006790d` reproduces the published study. The ordinary Clojure tests read the committed baseline fixtures and require no Python installation. The dense CSVs contain per-model scalar results in SI for later use. [CPIM fixture](../../test/fixtures/cpim-reference.edn) · [DGM fixture](../../test/fixtures/dgm-reference.edn)
 
 ```powershell
 New-Item -ItemType Directory -Force target/cpim-verification | Out-Null
@@ -112,7 +112,7 @@ DGM station differences from the molecular limit decreased from `0.0974 / 0.172 
 
 ## Performance
 
-All three configurations ran serially on the same AMD Ryzen 5 6600H with Windows 10 Pro x64 and Temurin `25.0.4.1+1-LTS`. The same benchmark source and 189 problems in the same order were used for each fresh JVM. The heap settings were `-Xms256m -Xmx512m`. Each JVM ran five untimed grid passes followed by two measured passes. The three cycles rotated the order of the configurations. The timers bracket only the call to `solve`. Input preparation, success checks, aggregation, serialization and hashing are outside the timed interval. The pre-refactor implementation uses the original CPIM entry point. The current implementations use the public model-selecting entry point with identical numerical defaults. [Benchmark source](benchmark.clj)
+All three configurations ran serially on the same AMD Ryzen 5 6600H with Windows 10 Pro x64 and Temurin `25.0.4.1+1-LTS`. The same benchmark source and 189 problems in the same order were used for each fresh JVM. The heap settings were `-Xms256m -Xmx512m`. Each JVM ran five untimed grid passes followed by two measured passes. The three cycles rotated the order of the configurations. The timers bracket only the call to `solve`. Input preparation, success checks, aggregation, serialization and hashing are outside the timed interval. The pre-refactor implementation uses the original CPIM entry point. The post-refactor implementations use the public model-selecting entry point with identical numerical defaults. [Pinned benchmark source](https://github.com/alexandervolkov1/sb-distillation/blob/6d72949aa5da4b5a3ed7641ee0b46d1cb006790d/scripts/cpim-verification/benchmark.clj)
 
 | Configuration | Six pass means, ms per solve | Overall mean, ms | Max single solve, ms |
 | --- | --- | ---: | ---: |
@@ -122,23 +122,22 @@ All three configurations ran serially on the same AMD Ryzen 5 6600H with Windows
 
 Each configuration contributes 1134 timed solves. The mean CPIM solve time increased by 22.8% after the refactor in this benchmark. These measurements include the cost of allocations and garbage collection during `solve`. They establish the total runtime difference. Component-level profiling was outside this study.
 
-To reproduce the benchmark from the repository root, extract the pre-refactor sources from Git and run the same harness from each source directory.
+To reproduce the benchmark from the repository root, check out both historical revisions in detached worktrees. The post-refactor checkout contains the benchmark and has the same `src/` and `deps.edn` as `b820561`. Use a fresh worktree directory for the commands below.
 
 ```powershell
 $root = (Get-Location).Path
-$out = Join-Path $root 'target/cpim-verification'
+$out = Join-Path $root 'target/stage27-replay'
 New-Item -ItemType Directory -Force $out | Out-Null
 $before = Join-Path $out 'before-refactor'
-$zip = Join-Path $out 'before-refactor.zip'
-$runner = Join-Path $root 'scripts/cpim-verification/benchmark.clj'
-if (-not (Test-Path $before)) {
-  git archive --format=zip --output="$zip" 818e0918928ce83c4514fef654690e51d3a17176
-  if ($LASTEXITCODE -ne 0) { throw 'Archive failed' }
-  Expand-Archive -LiteralPath $zip -DestinationPath $before
-}
+$after = Join-Path $out 'after-refactor'
+git worktree add --detach $before 818e0918928ce83c4514fef654690e51d3a17176
+if ($LASTEXITCODE -ne 0) { throw 'Could not check out the pre-refactor revision' }
+git worktree add --detach $after 6d72949aa5da4b5a3ed7641ee0b46d1cb006790d
+if ($LASTEXITCODE -ne 0) { throw 'Could not check out the post-refactor revision' }
+$runner = Join-Path $after 'scripts/cpim-verification/benchmark.clj'
 foreach ($order in 'before cpim dgm', 'dgm before cpim', 'cpim dgm before') {
   foreach ($mode in $order.Split(' ')) {
-    if ($mode -eq 'before') { $location = $before } else { $location = $root }
+    if ($mode -eq 'before') { $location = $before } else { $location = $after }
     Push-Location $location
     try {
       clojure -J-Xms256m -J-Xmx512m -M $runner $mode 5 2

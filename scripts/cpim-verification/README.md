@@ -4,11 +4,11 @@ The follow-up study verifies DGM and reruns the CPIM reference and dense grids. 
 
 ## Reference and reproduction
 
-The reference integrates total pressure and Sb₄ mole fraction in distance from the outlet using SciPy DOP853. A trial that reaches equilibrium early supplies a positive objective from the remaining tube length. A trial that reaches the inlet below equilibrium supplies the negative pressure deficit. Brent's method finds the zero of this continuous objective. A hydrogen-depletion event or integrator failure raises an error. Each final flux is integrated across the full tube to produce the pressure and composition profiles. The transport and boundary equations come from the pinned theory report. The two vapor-pressure correlations use the legacy coefficients with Kelvin inputs and Pa outputs. [Theory revision](https://github.com/alexandervolkov1/sb-distillation-theory/blob/93c4a9e09dae96427635c2e8130a058c982b6931/main.typ) · [Legacy correlations](../../src/sb_distillation/reference/legacy.clj)
+The reference integrates total pressure and Sb₄ mole fraction in distance from the outlet using SciPy DOP853. A trial that reaches equilibrium early supplies a positive objective from the remaining tube length. A trial that reaches the inlet below equilibrium supplies the negative pressure deficit. Brent's method finds the zero of this continuous objective. A hydrogen-depletion event or integrator failure raises an error. Each final flux is integrated across the full tube to produce the pressure and composition profiles. The transport and boundary equations come from the pinned theory report. The two vapor-pressure correlations use the legacy coefficients with Kelvin inputs and Pa outputs. [Theory revision](https://github.com/alexandervolkov1/sb-distillation-theory/blob/93c4a9e09dae96427635c2e8130a058c982b6931/main.typ) · [SI correlations](../../src/sb_distillation/physics/thermodynamics.clj) · [Historical code at stage-30](https://github.com/alexandervolkov1/sb-distillation/blob/stage-30/src/sb_distillation/reference/legacy.clj)
 
 The reference refinement used `(rtol, atol_p, xtol_N1)` of `(2e-11, 2e-12 Pa, 2e-14 mol/(m²·s))` and `(2e-13, 2e-14 Pa, 2e-16 mol/(m²·s))`. The absolute mole-fraction tolerance is `atol_p / p1_sat`. Over all 189 solutions the change was at most `7.83e-13` relative in Sb₄ flux and `1.29e-9` and `1.21e-9 Pa` in the two pressure profiles at 11 common stations. The tighter reference produces the EDN fixture with full double precision. [Reference source](reference.py) · [Fixture](../../test/fixtures/cpim-reference.edn)
 
-Run the following commands from the repository root. The reported run used Python 3.14.6, SciPy 1.18.1, and NumPy 2.5.5. SciPy is needed to regenerate the reference or analyze convergence. The ordinary Clojure tests read the committed fixture.
+Run the following commands from the repository root to repeat the verification. For the historical implementation and timings, use Git revision `818e0918928ce83c4514fef654690e51d3a17176`. The reported run used Python 3.14.6, SciPy 1.18.1, and NumPy 2.5.5. SciPy is needed to regenerate the reference or analyze convergence. The ordinary Clojure tests read the committed fixture.
 
 ```powershell
 New-Item -ItemType Directory -Force target/cpim-verification | Out-Null
@@ -19,7 +19,7 @@ python scripts/cpim-verification/reference.py --pressures target/cpim-verificati
 clojure -M:test
 ```
 
-Omit `--full-grid` for the 189-point study. The current benchmark runs separately from the grid checks. The validation regressions run with `clojure -M:test`. [Solver tests](../../test/sb_distillation/cpim/solver_test.clj) · [Benchmark instructions](DGM.md#performance)
+Omit `--full-grid` for the 189-point study. The validation regressions run with `clojure -M:test`. [Solver tests](../../test/sb_distillation/cpim/solver_test.clj) · [Historical benchmark instructions](DGM.md#performance) · [Current benchmark](../performance/STAGE-30.md)
 
 ## Baseline at 700 °C, 10 mm, 200 ml/h
 
