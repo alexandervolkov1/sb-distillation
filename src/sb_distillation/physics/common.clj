@@ -86,12 +86,13 @@
      (+ inverse-ac
         (/ 1.0 ak))))
 
-(defn local-coefficients
+(deftype LocalTransport [p x1 x2 mu inverse-ac a])
+
+(defn local-transport
   "p, x_i, mu, 1/A_C, and A - Local pressure in Pa, dimensionless mole
   fractions, viscosity in Pa*s, and pressure resistances in SI units.
-  Partial pressures in Pa.
-  Partial pressures must be nonnegative,
-  total pressure must be positive."
+  The RHS uses a fixed set of fields. Partial pressures in Pa must be
+  nonnegative, with positive total pressure."
   [{:keys [rt diameter sqrt-m1 sqrt-m2 mu1 mu2 phi12 phi21 ak]}
    p1 p2]
   (let [p (+ p1 p2)
@@ -100,12 +101,19 @@
         mu (tr/mixture-viscosity x1 x2 mu1 mu2 phi12 phi21)
         inverse-ac (inverse-continuum-resistance
                     p mu rt diameter x1 x2 sqrt-m1 sqrt-m2)]
-    {:p          p
-     :x1         x1
-     :x2         x2
-     :mu         mu
-     :inverse-ac inverse-ac
-     :a          (pressure-resistance inverse-ac ak)}))
+    (LocalTransport. p x1 x2 mu inverse-ac (pressure-resistance inverse-ac ak))))
+
+(defn local-coefficients
+  "p, x_i, mu, 1/A_C, and A - Return the local transport coefficients
+  as a map. Pressures in Pa, all other quantities as in local-transport."
+  [coefficients p1 p2]
+  (let [^LocalTransport local (local-transport coefficients p1 p2)]
+    {:p          (.-p local)
+     :x1         (.-x1 local)
+     :x2         (.-x2 local)
+     :mu         (.-mu local)
+     :inverse-ac (.-inverse-ac local)
+     :a          (.-a local)}))
 
 (defn total-pressure-gradient
   "G = dp/dz - Total pressure gradient in Pa/m, with z increasing
