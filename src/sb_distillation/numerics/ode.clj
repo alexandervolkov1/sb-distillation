@@ -8,7 +8,19 @@
        (Double/isFinite (double x))))
 
 (defn- all-entries? [valid? entries]
-  (reduce (fn [_ entry] (if (valid? entry) true (reduced false))) true entries))
+  (if (vector? entries)
+    (let [size (count entries)]
+      (loop [index 0]
+        (or (= index size)
+            (and (valid? (nth entries index))
+                 (recur (inc index))))))
+    (every? valid? entries)))
+
+(defn- map-components [f size]
+  ;; Build the small binary state directly, without a transient vector.
+  (if (= size 2)
+    [(f 0) (f 1)]
+    (mapv f (range size))))
 
 (defn- check-state!
   "Check the numerical and problem-specific validity
@@ -56,10 +68,10 @@
 
 (defn- rk4-increment
   [h fraction a b c d]
-  (let [weight (/ (* h fraction) 6.0)
-        weighted-slope (+ a (* 2.0 b) (* 2.0 c) d)]
+  (let [weight (/ (* (double h) (double fraction)) 6.0)
+        weighted-slope (+ (double a) (* 2.0 (double b)) (* 2.0 (double c)) (double d))]
     (if (and (Double/isFinite weighted-slope)
-             (>= (Math/abs (double weight)) Double/MIN_NORMAL))
+             (>= (Math/abs weight) Double/MIN_NORMAL))
       (* weight weighted-slope)
       ;; Preserve the product when the slope overflows or the weight underflows.
       (let [inner (.add (BigDecimal. (double b)) (BigDecimal. (double c)))
@@ -70,28 +82,33 @@
 
 (defn- rk4-step-at
   [f [z z-mid z-end] y h fraction valid-state?]
-  (let [step (* h fraction)
+  (let [h (double h)
+        fraction (double fraction)
+        step (* h fraction)
         half-step (* 0.5 step)
         ;; For tiny steps, apply the fractional weights before scaling by h.
-        subnormal-half? (< (Math/abs (double half-step)) Double/MIN_NORMAL)
+        subnormal-half? (< (Math/abs half-step) Double/MIN_NORMAL)
         half-increment (if subnormal-half?
-                         #(* h (* 0.5 fraction %))
-                         #(* half-step %))
+                         #(* h (* 0.5 fraction (double %)))
+                         #(* half-step (double %)))
         full-increment (if subnormal-half?
-                         #(* h (* fraction %))
-                         #(* step %))
+                         #(* h (* fraction (double %)))
+                         #(* step (double %)))
         k1 (checked-derivatives f valid-state? z y)
         y (if (vector? y) y (vec y))
-        indices (range (count y))
+        size (count y)
         advance (fn [slopes increment]
-                  (mapv (fn [i] (+ (nth y i) (increment (nth slopes i)))) indices))
+                  (map-components
+                   (fn [i] (+ (double (nth y i)) (double (increment (nth slopes i)))))
+                   size))
         k2 (checked-derivatives f valid-state? z-mid (advance k1 half-increment))
         k3 (checked-derivatives f valid-state? z-mid (advance k2 half-increment))
         k4 (checked-derivatives f valid-state? z-end (advance k3 full-increment))
-        next-y (mapv (fn [i]
-                       (+ (nth y i)
-                          (rk4-increment h fraction (nth k1 i) (nth k2 i) (nth k3 i) (nth k4 i))))
-                     indices)]
+        next-y (map-components
+                (fn [i]
+                  (+ (double (nth y i))
+                     (double (rk4-increment h fraction (nth k1 i) (nth k2 i) (nth k3 i) (nth k4 i)))))
+                size)]
     (check-state! valid-state? z-end next-y)))
 
 (defn rk4-step
@@ -124,20 +141,21 @@
          ;; Anchor both half steps to the original coordinate and share z-end.
          middle (rk4-step-at f [z (+ z (* 0.25 h)) z-mid] y h 0.5 valid-state?)
          fine (rk4-step-at f [z-mid (+ z (* 0.75 h)) z-end] middle h 0.5 valid-state?)
-         error (mapv (fn [i]
-                       (let [fine-value (nth fine i)
-                             coarse-value (nth coarse i)
-                             difference (- fine-value coarse-value)]
-                         (if (Double/isInfinite difference)
-                           (- (/ fine-value 15.0) (/ coarse-value 15.0))
-                           (/ difference 15.0))))
-                     (range (count fine)))]
+         error (map-components
+                (fn [i]
+                  (let [fine-value (double (nth fine i))
+                        coarse-value (double (nth coarse i))
+                        difference (- fine-value coarse-value)]
+                    (if (Double/isInfinite difference)
+                      (- (/ fine-value 15.0) (/ coarse-value 15.0))
+                      (/ difference 15.0))))
+                (count fine))]
      {:state fine
       :error error})))
 
 (defn- normalized-component-error
   [scale error abs-tol rel-tol]
-  (let [denominator (+ abs-tol (* rel-tol scale))
+  (let [denominator (+ (double abs-tol) (* (double rel-tol) (double scale)))
         wide? (or (Double/isInfinite denominator)
                   (and (< 0.0 denominator Double/MIN_NORMAL)
                        (pos? rel-tol) (pos? scale)))]
