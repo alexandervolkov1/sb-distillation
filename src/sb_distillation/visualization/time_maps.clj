@@ -1,6 +1,8 @@
 (ns sb-distillation.visualization.time-maps
   (:require [clojure.java.io :as io]
-            [scicloj.kindly.v4.kind :as kind])
+            [clojure.string :as str]
+            [scicloj.kindly.v4.kind :as kind]
+            [sb-distillation.experiments.time-grid :as grid])
   (:import [java.util Base64]))
 
 (defn- adjacent-pairs [points]
@@ -21,7 +23,7 @@
                    (every? decreasing? rows)
                    (every? decreasing? (apply map vector rows)))
       (throw (ex-info "Expected a rectangular grid with time decreasing along both axes."
-                      (select-keys (first points) [:model :h2-flow]))))
+                      (select-keys (first points) [:model :setting-percent]))))
     rows))
 
 (defn- crossing [points coordinate level]
@@ -54,15 +56,9 @@
                       [level path]))))
           levels)))
 
-(defn- level-text [days]
-  (if (< days 1.0)
-    (str (long (* 24.0 days)) " ч")
-    (str (long days) " сут")))
-
 (defn- labels [lines [xmin xmax] [ymin ymax]]
   (reduce (fn [chosen [level path]]
             (let [index #(int (* % (dec (count path))))
-                  primary? (== 1.0 level)
                   free? (fn [{:keys [diameter-mm temp-c]}]
                           (and (<= (+ xmin 0.34) diameter-mm (- xmax 0.34))
                                (<= (+ ymin 1.7) temp-c (- ymax 1.7))
@@ -70,18 +66,14 @@
                                          (or (> (abs (- diameter-mm (:diameter-mm label))) 0.95)
                                              (> (abs (- temp-c (:temp-c label))) 3.2)))
                                        chosen)))
-                  point (some #(let [point (path (index %))
-                                     candidate (if primary?
-                                                 (-> point
-                                                     (update :diameter-mm (fn [d] (min d (- xmax 0.38))))
-                                                     (update :temp-c (fn [t] (min t (- ymax 1.8)))))
-                                                 point)]
+                  point (some #(let [candidate (path (index %))]
                                  (when (free? candidate) candidate))
                               [0.55 0.31 0.77])]
               (cond-> chosen
-                point (conj (assoc point :label (level-text level))))))
+                point (conj (assoc point :label (str (long level) " сут"))))))
           []
-          (sort-by (fn [[level _]] [(not (== 1.0 level)) level]) lines)))
+          (sort-by key (filter (fn [[level _]] (and (>= level 5) (zero? (mod level 5))))
+                               lines))))
 
 (defn- data [values]
   {:data {:values values}})
@@ -138,7 +130,9 @@
                                                                        [0.25 0.5 1 2 4 8 16 32 64])
                                                       :orient "bottom" :gradientLength 185}}
                                      :tooltip [{:field "model" :title "Модель" :type "nominal"}
-                                               {:field "h2-flow" :title "H₂, мл/ч" :format "d"}
+                                               {:field "setting-percent" :title "Задание РРГ, %" :format "d"}
+                                               {:field "h2-flow" :title "Приведённый расход H₂, мл/ч" :format ".1f"}
+                                               {:field "outlet-pressure" :title "Полное давление на выходе, Па" :format ".3f"}
                                                {:field "temp-c" :title "Температура, °C" :format "d"}
                                                {:field "diameter-mm" :title "Диаметр, мм" :format ".1f"}
                                                {:field "grams-hour" :title "Расход Sb, г/ч" :format ".3f"}
@@ -162,12 +156,12 @@
          ";font-style:normal;font-display:swap;src:url(data:font/otf;base64,"
          (.encodeToString (Base64/getEncoder) bytes) ") format('opentype');}")))
 
-(defn maps [points {:keys [temperature-c diameter-tenths-mm feeds-ml-h]}]
+(defn maps [points {:keys [temperature-c diameter-tenths-mm settings-percent regulator]}]
   (let [[t0 t1 dt] temperature-c
         [d0 d1 dd] diameter-tenths-mm
         days (map :days points)
         domain [(apply min days) (apply max days)]
-        grouped (group-by (juxt :h2-flow :model) points)]
+        grouped (group-by (juxt :setting-percent :model) points)]
     (kind/hiccup
      (into [:section {:class "distillation-maps"}
             [:style
@@ -183,9 +177,13 @@
             ;; A chart can first measure its card while the parser has only
             ;; inserted one of the two grid children.
             [:script "window.addEventListener('load', () => requestAnimationFrame(() => window.dispatchEvent(new Event('resize'))));"]]
-           (for [feed feeds-ml-h]
+           (for [feed settings-percent]
              [:section {:class "time-map-row" :data-feed feed}
-              [:h3 (str "Подача H₂ — " feed " мл/ч")]
+              [:h3 (str feed "% — "
+                        (if (zero? feed)
+                          "без водорода"
+                          (str (str/replace (format "%.1f" (grid/hydrogen-flow-ml-h regulator feed)) "." ",")
+                               " мл/ч H₂")))]
               (into [:div {:class "time-map-pair"}]
                     (for [[model title] [[:cpim "CPIM"] [:dgm "DGM"]]]
                       [:div {:class "time-map" :data-model (name model)}

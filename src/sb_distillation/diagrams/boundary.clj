@@ -84,7 +84,9 @@
    ;; Outlet boundary
    [:g {:text-anchor "end"}
     [:text {:x 660 :y 202}
-     "p₁(L) = 0"]
+     "p₁(L) = p"
+     [:tspan {:baseline-shift "sub" :font-size 13} "sat,solid"]
+     "(Tᵣ)"]
 
     [:text {:x 660 :y 227}
      "p₂(L) = p"

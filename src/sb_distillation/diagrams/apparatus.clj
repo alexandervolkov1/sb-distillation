@@ -115,7 +115,10 @@
     [:text {:x 117 :y 392} "p₁(0) = p₁,sat(Tₛ)"]
     [:text {:x 117 :y 420} "p₂(0) = ?"]
 
-    [:text {:x 602 :y 392} "p₁(L) = 0"]
+    [:text {:x 602 :y 392}
+     "p₁(L) = p"
+     [:tspan {:baseline-shift "sub" :font-size 14} "sat,solid"]
+     "(Tᵣ)"]
     [:text {:x 602 :y 420}
      "p₂(L) = p"
      [:tspan {:baseline-shift "sub" :font-size 14} "g"]
