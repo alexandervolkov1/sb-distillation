@@ -7,11 +7,14 @@
   (and (number? x)
        (Double/isFinite (double x))))
 
+(defn- all-entries? [valid? entries]
+  (reduce (fn [_ entry] (if (valid? entry) true (reduced false))) true entries))
+
 (defn- check-state!
   "Check the numerical and problem-specific validity
   of a state vector."
   [valid-state? z y]
-  (when-not (and (every? finite-number? y)
+  (when-not (and (all-entries? finite-number? y)
                  (valid-state? y))
     (throw (ex-info "Invalid integration state"
                     {:type :invalid-state
@@ -27,13 +30,13 @@
   (let [dy (f z y)]
     (when-not (and (vector? dy)
                    (= (count y) (count dy))
-                   (every? number? dy))
+                   (all-entries? number? dy))
       (throw (ex-info "Invalid derivative vector"
                       {:type :invalid-derivative-vector
                        :z z
                        :state y
                        :derivatives dy})))
-    (when-not (every? finite-number? dy)
+    (when-not (all-entries? finite-number? dy)
       (throw (ex-info "Non-finite derivatives"
                       {:type :non-finite-derivatives
                        :z z
@@ -67,8 +70,7 @@
 
 (defn- rk4-step-at
   [f [z z-mid z-end] y h fraction valid-state?]
-  (let [rhs (partial checked-derivatives f valid-state?)
-        step (* h fraction)
+  (let [step (* h fraction)
         half-step (* 0.5 step)
         ;; For tiny steps, apply the fractional weights before scaling by h.
         subnormal-half? (< (Math/abs (double half-step)) Double/MIN_NORMAL)
@@ -78,12 +80,18 @@
         full-increment (if subnormal-half?
                          #(* h (* fraction %))
                          #(* step %))
-        k1 (rhs z y)
-        k2 (rhs z-mid (mapv #(+ %1 (half-increment %2)) y k1))
-        k3 (rhs z-mid (mapv #(+ %1 (half-increment %2)) y k2))
-        k4 (rhs z-end (mapv #(+ %1 (full-increment %2)) y k3))
-        next-y (mapv (fn [yi a b c d] (+ yi (rk4-increment h fraction a b c d)))
-                     y k1 k2 k3 k4)]
+        k1 (checked-derivatives f valid-state? z y)
+        y (if (vector? y) y (vec y))
+        indices (range (count y))
+        advance (fn [slopes increment]
+                  (mapv (fn [i] (+ (nth y i) (increment (nth slopes i)))) indices))
+        k2 (checked-derivatives f valid-state? z-mid (advance k1 half-increment))
+        k3 (checked-derivatives f valid-state? z-mid (advance k2 half-increment))
+        k4 (checked-derivatives f valid-state? z-end (advance k3 full-increment))
+        next-y (mapv (fn [i]
+                       (+ (nth y i)
+                          (rk4-increment h fraction (nth k1 i) (nth k2 i) (nth k3 i) (nth k4 i))))
+                     indices)]
     (check-state! valid-state? z-end next-y)))
 
 (defn rk4-step
@@ -116,12 +124,14 @@
          ;; Anchor both half steps to the original coordinate and share z-end.
          middle (rk4-step-at f [z (+ z (* 0.25 h)) z-mid] y h 0.5 valid-state?)
          fine (rk4-step-at f [z-mid (+ z (* 0.75 h)) z-end] middle h 0.5 valid-state?)
-         error (mapv (fn [fine-value coarse-value]
-                       (let [difference (- fine-value coarse-value)]
+         error (mapv (fn [i]
+                       (let [fine-value (nth fine i)
+                             coarse-value (nth coarse i)
+                             difference (- fine-value coarse-value)]
                          (if (Double/isInfinite difference)
                            (- (/ fine-value 15.0) (/ coarse-value 15.0))
                            (/ difference 15.0))))
-                     fine coarse)]
+                     (range (count fine)))]
      {:state fine
       :error error})))
 
@@ -146,12 +156,15 @@
   error is the estimated local correction vector.
   abs-tol has state units, rel-tol is dimensionless."
   [y fine error abs-tol rel-tol]
-  (reduce max 0.0
-          (map (fn [yi fi ei]
-                 (normalized-component-error
-                  (max (Math/abs (double yi)) (Math/abs (double fi)))
-                  (Math/abs (double ei)) abs-tol rel-tol))
-               y fine error)))
+  (let [component (fn [yi fi ei]
+                    (normalized-component-error
+                     (max (Math/abs (double yi)) (Math/abs (double fi)))
+                     (Math/abs (double ei)) abs-tol rel-tol))]
+    (if (and (vector? y) (vector? fine) (vector? error))
+      (reduce (fn [maximum i]
+                (max maximum (component (nth y i) (nth fine i) (nth error i))))
+              0.0 (range (min (count y) (count fine) (count error))))
+      (reduce max 0.0 (map component y fine error)))))
 
 (defn next-step-size
   "h_new - Adjust the signed RK4 integration step
